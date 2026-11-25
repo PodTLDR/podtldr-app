@@ -1,0 +1,12 @@
+{
+  "name": "youtube-summarizer",
+  "version": "0.1.0",
+  "description": "Summarize a YouTube video into highlights and key takeaways from its transcript.",
+  "keywords": [
+    "youtube",
+    "summary",
+    "transcript",
+    "video"
+  ],
+  "license": "MIT"
+}

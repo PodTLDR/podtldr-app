@@ -1,0 +1,14 @@
+{
+  "name": "youtube-tools",
+  "owner": {
+    "name": "You"
+  },
+  "plugins": [
+    {
+      "name": "youtube-summarizer",
+      "source": "./plugins/youtube-summarizer",
+      "description": "Paste a YouTube URL and get highlights and key takeaways."
+    }
+  ],
+  "description": "Tools for working with YouTube videos in Claude Code."
+}

@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Fetch a YouTube video's transcript as timestamped text.
+
+Usage: fetch_transcript.py <url-or-id> [--lang en,es] [--max-chars N]
+
+Backends, tried in order:
+  1. youtube-transcript-api  (pip install youtube-transcript-api)
+  2. yt-dlp                  (if on PATH)
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+
+ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+def extract_video_id(s: str) -> str:
+    s = s.strip()
+    if ID_RE.match(s):
+        return s
+    if "://" not in s:
+        s = "https://" + s
+    u = urllib.parse.urlparse(s)
+    host = (u.hostname or "").lower().removeprefix("www.").removeprefix("m.")
+    if host == "youtu.be":
+        cand = u.path.lstrip("/").split("/")[0]
+    elif host.endswith("youtube.com") or host == "youtube-nocookie.com":
+        q = urllib.parse.parse_qs(u.query)
+        if "v" in q:
+            cand = q["v"][0]
+        else:
+            parts = [p for p in u.path.split("/") if p]
+            cand = parts[1] if len(parts) >= 2 and parts[0] in ("shorts", "live", "embed", "v", "e") else ""
+    else:
+        cand = ""
+    if not ID_RE.match(cand):
+        sys.exit(f"error: could not find a YouTube video ID in {s!r}")
+    return cand
+
+
+def ts(seconds: float) -> str:
+    s = int(seconds)
+    h, m, s = s // 3600, (s % 3600) // 60, s % 60
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+
+
+def fetch_metadata(vid: str) -> dict:
+    url = "https://www.youtube.com/oembed?format=json&url=" + urllib.parse.quote(
+        f"https://www.youtube.com/watch?v={vid}"
+    )
+    try:
+        with urllib.request.urlopen(url, timeout=10) as r:
+            d = json.load(r)
+        return {"title": d.get("title"), "channel": d.get("author_name")}
+    except Exception:
+        return {}
+
+
+def via_transcript_api(vid: str, langs: list[str]):
+    try:
+        import youtube_transcript_api as yta
+    except ImportError:
+        return None
+    Api = yta.YouTubeTranscriptApi
+    if hasattr(Api, "list_transcripts") and not hasattr(Api(), "list"):
+        tlist = Api.list_transcripts(vid)  # < 1.0
+    else:
+        tlist = Api().list(vid)  # >= 1.0
+    try:
+        t = tlist.find_transcript(langs)
+    except Exception:
+        t = next(iter(tlist))  # any available language
+    data = t.fetch()
+    segs = [
+        (s["start"], s["text"]) if isinstance(s, dict) else (s.start, s.text)
+        for s in data
+    ]
+    return segs, t.language_code
+
+
+def via_ytdlp(vid: str, langs: list[str]):
+    exe = shutil.which("yt-dlp")
+    if not exe:
+        return None
+    with tempfile.TemporaryDirectory() as d:
+        cmd = [
+            exe, "--skip-download", "--write-subs", "--write-auto-subs",
+            "--sub-format", "json3", "--sub-langs", ",".join(l + ".*" for l in langs) + ",.*",
+            "-o", os.path.join(d, "%(id)s.%(ext)s"), "--print", "%(duration)s",
+            "--no-simulate", "--quiet", "--no-warnings",
+            f"https://www.youtube.com/watch?v={vid}",
+        ]
+        subprocess.run(cmd, check=True, capture_output=True, text=True)
+        files = sorted(f for f in os.listdir(d) if f.endswith(".json3"))
+        if not files:
+            raise RuntimeError("no captions available for this video")
+        # prefer requested languages in order
+        def rank(f):
+            lang = f.split(".")[-2]
+            for i, l in enumerate(langs):
+                if lang == l or lang.startswith(l + "-"):
+                    return i
+            return len(langs)
+        f = min(files, key=rank)
+        with open(os.path.join(d, f), encoding="utf-8") as fh:
+            ev = json.load(fh).get("events", [])
+        segs = []
+        for e in ev:
+            text = "".join(x.get("utf8", "") for x in e.get("segs", []) or []).strip()
+            if text:
+                segs.append((e.get("tStartMs", 0) / 1000, text))
+        return segs, f.split(".")[-2]
+
+
+def merge(segs, window=20.0):
+    """Group short caption fragments into ~20s lines to save tokens."""
+    out, start, buf = [], None, []
+    for t, text in segs:
+        text = " ".join(text.replace("\n", " ").split())
+        if not text:
+            continue
+        if start is None:
+            start = t
+        buf.append(text)
+        if t - start >= window:
+            out.append((start, " ".join(buf)))
+            start, buf = None, []
+    if buf:
+        out.append((start, " ".join(buf)))
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("video")
+    ap.add_argument("--lang", default="en")
+    ap.add_argument("--max-chars", type=int, default=60000,
+                    help="above this, write the transcript to a file instead of stdout")
+    a = ap.parse_args()
+
+    vid = extract_video_id(a.video)
+    langs = [l.strip() for l in a.lang.split(",") if l.strip()]
+
+    result, errors = None, []
+    for backend in (via_transcript_api, via_ytdlp):
+        try:
+            result = backend(vid, langs)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{backend.__name__}: {type(e).__name__}: {e}")
+            result = None
+        if result:
+            break
+
+    if result is None:
+        if not errors:
+            sys.exit("error: no transcript backend installed. "
+                     "Run: pip install --user youtube-transcript-api")
+        sys.exit("error: could not fetch transcript (captions may be disabled, "
+                 "or the video is private/age-restricted).\n" + "\n".join(errors))
+
+    segs, lang = result
+    lines = merge(segs)
+    meta = fetch_metadata(vid)
+    duration = ts(segs[-1][0]) if segs else "?"
+
+    header = [
+        f"Title: {meta.get('title') or '(unknown)'}",
+        f"Channel: {meta.get('channel') or '(unknown)'}",
+        f"Video ID: {vid}",
+        f"URL: https://youtu.be/{vid}",
+        f"Approx. duration: {duration}",
+        f"Transcript language: {lang}",
+        "",
+    ]
+    body = [f"[{ts(t)}|{int(t)}s] {text}" for t, text in lines]
+    text = "\n".join(header + body) + "\n"
+
+    if len(text) > a.max_chars:
+        path = os.path.join(tempfile.gettempdir(), f"yt-transcript-{vid}.txt")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        print("\n".join(header))
+        print(f"Transcript is long ({len(text):,} chars, {len(body)} lines); saved to: {path}")
+        print("Read it in chunks and summarize section by section.")
+    else:
+        sys.stdout.write(text)
+
+
+if __name__ == "__main__":
+    main()
