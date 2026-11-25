@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.9"
+# dependencies = ["youtube-transcript-api"]
+# ///
 """Fetch a YouTube video's transcript as timestamped text.
 
 Usage: fetch_transcript.py <url-or-id> [--lang en,es] [--max-chars N]
 
 Backends, tried in order:
-  1. youtube-transcript-api  (pip install youtube-transcript-api)
+  1. youtube-transcript-api  (if this Python cannot import it and `uv` is on
+                              PATH, the script reruns itself with
+                              `uv run --script`, which installs the dependency
+                              declared in the header above into uv's cache)
   2. yt-dlp                  (if on PATH)
 """
 import argparse
@@ -19,6 +26,15 @@ import urllib.parse
 import urllib.request
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+UV_RERUN_ENV = "YT_SUMMARY_UV_RERUN"
+NO_BACKEND_MSG = (
+    "error: no transcript backend installed. Do one of these, then retry:\n"
+    "  - install uv (https://docs.astral.sh/uv/); the script then installs "
+    "youtube-transcript-api by itself\n"
+    "  - python3 -m pip install --user youtube-transcript-api "
+    "(some systems block this; use uv there)\n"
+    "  - put yt-dlp on PATH"
+)
 
 
 def extract_video_id(s: str) -> str:
@@ -61,6 +77,24 @@ def fetch_metadata(vid: str) -> dict:
         return {"title": d.get("title"), "channel": d.get("author_name")}
     except Exception:
         return {}
+
+
+def rerun_with_uv_if_needed() -> None:
+    """Rerun this script under `uv run --script` if youtube-transcript-api is
+    missing and uv is available. Returns only if no rerun happens."""
+    if os.environ.get(UV_RERUN_ENV):
+        return  # already running under uv: do not loop
+    try:
+        import youtube_transcript_api  # noqa: F401
+        return
+    except ImportError:
+        pass
+    uv = shutil.which("uv")
+    if not uv:
+        return
+    env = dict(os.environ, **{UV_RERUN_ENV: "1"})
+    cmd = [uv, "run", "--quiet", "--script", os.path.abspath(__file__), *sys.argv[1:]]
+    sys.exit(subprocess.call(cmd, env=env))
 
 
 def via_transcript_api(vid: str, langs: list[str]):
@@ -147,6 +181,7 @@ def main():
 
     vid = extract_video_id(a.video)
     langs = [l.strip() for l in a.lang.split(",") if l.strip()]
+    rerun_with_uv_if_needed()
 
     result, errors = None, []
     for backend in (via_transcript_api, via_ytdlp):
@@ -160,8 +195,7 @@ def main():
 
     if result is None:
         if not errors:
-            sys.exit("error: no transcript backend installed. "
-                     "Run: pip install --user youtube-transcript-api")
+            sys.exit(NO_BACKEND_MSG)
         sys.exit("error: could not fetch transcript (captions may be disabled, "
                  "or the video is private/age-restricted).\n" + "\n".join(errors))
 

@@ -18,13 +18,20 @@ Options: `--lang en,es` to prefer languages (default `en`, then anything availab
 The script prints a header (title, channel, video ID, language) and then the
 transcript as `[mm:ss|<seconds>s] text` lines (the seconds value is what goes in `?t=` links).
 
-**If it exits with "no transcript backend installed"**, install one and retry:
+If `uv` is on PATH and `youtube-transcript-api` is not installed, the script
+reruns itself with `uv run`, which installs the package. The first such run
+takes a few seconds longer.
+
+**If it exits with "no transcript backend installed"**, the machine has none of
+`uv`, `youtube-transcript-api` or `yt-dlp`. Try this install, then retry:
 
 ```bash
-pip install --user youtube-transcript-api
+python3 -m pip install --user youtube-transcript-api
 ```
 
-(`yt-dlp` also works as a fallback backend if it is already on PATH.)
+If pip is missing or the install fails with "externally-managed-environment",
+do not force it with `--break-system-packages`. Tell the user to install `uv`
+(https://docs.astral.sh/uv/), then retry.
 
 **If the video has no captions** or is private/age-restricted, tell the user
 plainly — do not invent a summary from the title alone.

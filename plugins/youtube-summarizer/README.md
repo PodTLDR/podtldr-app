@@ -9,13 +9,11 @@ Paste a YouTube URL and get a TL;DR, timestamped highlights (linked to the momen
 /plugin install youtube-summarizer@youtube-tools
 ```
 
-One-time dependency for fetching transcripts:
+Fetching transcripts needs one of these:
 
-```
-pip install --user youtube-transcript-api
-```
-
-(`yt-dlp` on your PATH also works as a fallback.)
+- [`uv`](https://docs.astral.sh/uv/) on your PATH (recommended). The script then installs `youtube-transcript-api` by itself on its first run.
+- `youtube-transcript-api` importable by `python3`: `python3 -m pip install --user youtube-transcript-api`. Some systems block this install; use uv there.
+- `yt-dlp` on your PATH, as a fallback.
 
 ## Use
 

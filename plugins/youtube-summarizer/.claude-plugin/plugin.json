@@ -1,6 +1,6 @@
 {
   "name": "youtube-summarizer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Summarize a YouTube video into highlights and key takeaways from its transcript.",
   "keywords": [
     "youtube",
