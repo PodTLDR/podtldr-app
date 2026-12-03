@@ -70,3 +70,11 @@ Guidelines:
 - Quotes must be verbatim from the transcript (auto-captions may need light
   punctuation fixes only).
 - If the user asks for a different length or focus, adapt the format.
+
+## 3. Save it to the summary page
+
+After you write the summary, save it to the YouTube Summarizer page as
+`${CLAUDE_PLUGIN_ROOT}/skills/youtube-summary/summary-page.md` describes.
+The page needs the same content as structured fields (plain text, timestamps
+as seconds). If the page is not set up, say so in one line and stop. Then tell
+the user in one line that the summary is on the page.
