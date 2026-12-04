@@ -7,7 +7,14 @@ from urllib.parse import SplitResult, parse_qs
 
 import httpx
 
-from .base import ItemMetadata, ItemNotFound, LinkMatch, ResolveError, bare_host, path_parts
+from .base import (
+    ItemMetadata,
+    ItemNotFound,
+    LinkMatch,
+    ResolveError,
+    bare_host,
+    path_parts,
+)
 
 VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _PATH_KINDS = ("shorts", "live", "embed", "v", "e")
@@ -29,7 +36,9 @@ class YouTubeProvider:
     def _make(self, video_id: str) -> LinkMatch | None:
         if not VIDEO_ID.match(video_id or ""):
             return None
-        return LinkMatch("youtube", video_id, f"https://www.youtube.com/watch?v={video_id}", "video")
+        return LinkMatch(
+            "youtube", video_id, f"https://www.youtube.com/watch?v={video_id}", "video"
+        )
 
     def match_bare_id(self, text: str) -> LinkMatch | None:
         return self._make(text)
@@ -50,7 +59,9 @@ class YouTubeProvider:
 
     async def resolve(self, match: LinkMatch, http: httpx.AsyncClient) -> ItemMetadata:
         try:
-            r = await http.get(OEMBED_URL, params={"format": "json", "url": match.canonical_url})
+            r = await http.get(
+                OEMBED_URL, params={"format": "json", "url": match.canonical_url}
+            )
         except httpx.HTTPError as e:
             raise ResolveError(f"YouTube did not answer ({type(e).__name__})") from e
         if r.status_code in (400, 404):
@@ -66,4 +77,7 @@ class YouTubeProvider:
             raise ResolveError("YouTube sent something that is not JSON") from e
         if not isinstance(data, dict):
             raise ResolveError("YouTube sent an unexpected answer")
-        return ItemMetadata(title=clean_text(data.get("title"), 500), creator=clean_text(data.get("author_name"), 300))
+        return ItemMetadata(
+            title=clean_text(data.get("title"), 500),
+            creator=clean_text(data.get("author_name"), 300),
+        )

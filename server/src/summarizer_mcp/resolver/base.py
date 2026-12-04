@@ -59,7 +59,9 @@ class Provider(Protocol):
 
     def match(self, url: SplitResult) -> LinkMatch | None: ...
 
-    async def resolve(self, match: LinkMatch, http: httpx.AsyncClient) -> ItemMetadata: ...
+    async def resolve(
+        self, match: LinkMatch, http: httpx.AsyncClient
+    ) -> ItemMetadata: ...
 
 
 def parse_link(text: str) -> SplitResult | None:
@@ -72,10 +74,15 @@ def parse_link(text: str) -> SplitResult | None:
     try:
         url = urlsplit(s)
         host = url.hostname
-        url.port  # raises ValueError on a bad port
+        _ = url.port  # raises ValueError on a bad port
     except ValueError:
         return None
-    if url.scheme.lower() not in ("http", "https") or not host or url.username or url.password:
+    if (
+        url.scheme.lower() not in ("http", "https")
+        or not host
+        or url.username
+        or url.password
+    ):
         return None
     return url
 
@@ -84,7 +91,7 @@ def bare_host(url: SplitResult, strip: tuple[str, ...] = ("www.",)) -> str:
     host = (url.hostname or "").lower().rstrip(".")
     for prefix in strip:
         if host.startswith(prefix):
-            return host[len(prefix):]
+            return host[len(prefix) :]
     return host
 
 

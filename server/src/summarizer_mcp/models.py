@@ -23,24 +23,39 @@ ORIGIN = re.compile(r"^[a-z][a-z0-9_:-]{0,39}$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 LIMITS = {
-    "title": 160, "creator": 160, "bottomLine": 1800, "verdict": 1200,
-    "flag": 400, "flags": 8, "idea": 160, "detail": 700, "keyIdeas": 12,
-    "topic": 300, "timeline": 30, "error": 300,
+    "title": 160,
+    "creator": 160,
+    "bottomLine": 1800,
+    "verdict": 1200,
+    "flag": 400,
+    "flags": 8,
+    "idea": 160,
+    "detail": 700,
+    "keyIdeas": 12,
+    "topic": 300,
+    "timeline": 30,
+    "error": 300,
 }
 MAX_DURATION_SECONDS = 864000
 
 
 # ------------------------------------------------------------------ input
 
+
 class KeyIdea(BaseModel):
     model_config = ConfigDict(extra="ignore")
     idea: str = Field("", description="The idea in a few words (up to 160 characters).")
-    detail: str = Field("", description="One or two sentences on it (up to 700 characters).")
+    detail: str = Field(
+        "", description="One or two sentences on it (up to 700 characters)."
+    )
 
 
 class TimelineEntry(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    time: str = Field("", description='Position as "M:SS" or "H:MM:SS", for example "9:14". Empty if unknown.')
+    time: str = Field(
+        "",
+        description='Position as "M:SS" or "H:MM:SS", for example "9:14". Empty if unknown.',
+    )
     topic: str = Field(description="What happens at that point (up to 300 characters).")
 
 
@@ -49,18 +64,45 @@ class SummaryInput(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    bottomLine: str = Field("", description="The takeaway in two or three sentences (up to 1800 characters).")
-    rating: Rating | None = Field(None, description="Is it worth the time: watch, skim or skip.")
-    verdict: str = Field("", description="Who it is for, in one to three sentences (up to 1200 characters).")
-    flags: list[str] = Field(default_factory=list, description="Cautions for the reader. Up to 8, each up to 400 characters.")
-    keyIdeas: list[KeyIdea] = Field(default_factory=list, description="Up to 12 key ideas.")
-    timeline: list[TimelineEntry] = Field(default_factory=list, description="Up to 30 timestamped topics, in order.")
-    title: str | None = Field(None, description="The item's title as the transcript source gave it (up to 160 characters).")
-    creator: str | None = Field(None, description="The channel or show (up to 160 characters).")
-    durationSeconds: int | None = Field(None, ge=0, le=MAX_DURATION_SECONDS, description="Length in whole seconds.")
-    language: str | None = Field(None, description='Language of the item as a tag such as "en" or "zh-Hans".')
-    summaryLanguage: str | None = Field(None, description='Language this summary is written in, as a tag such as "en". '
-                                        "Leave out to use your summary_language setting.")
+    bottomLine: str = Field(
+        "",
+        description="The takeaway in two or three sentences (up to 1800 characters).",
+    )
+    rating: Rating | None = Field(
+        None, description="Is it worth the time: watch, skim or skip."
+    )
+    verdict: str = Field(
+        "",
+        description="Who it is for, in one to three sentences (up to 1200 characters).",
+    )
+    flags: list[str] = Field(
+        default_factory=list,
+        description="Cautions for the reader. Up to 8, each up to 400 characters.",
+    )
+    keyIdeas: list[KeyIdea] = Field(
+        default_factory=list, description="Up to 12 key ideas."
+    )
+    timeline: list[TimelineEntry] = Field(
+        default_factory=list, description="Up to 30 timestamped topics, in order."
+    )
+    title: str | None = Field(
+        None,
+        description="The item's title as the transcript source gave it (up to 160 characters).",
+    )
+    creator: str | None = Field(
+        None, description="The channel or show (up to 160 characters)."
+    )
+    durationSeconds: int | None = Field(
+        None, ge=0, le=MAX_DURATION_SECONDS, description="Length in whole seconds."
+    )
+    language: str | None = Field(
+        None, description='Language of the item as a tag such as "en" or "zh-Hans".'
+    )
+    summaryLanguage: str | None = Field(
+        None,
+        description='Language this summary is written in, as a tag such as "en". '
+        "Leave out to use your summary_language setting.",
+    )
 
     @field_validator("rating", mode="before")
     @classmethod
@@ -87,7 +129,11 @@ class SummaryInput(BaseModel):
 
 def language_tag(value: Any) -> str | None:
     """The value if it is a usable language tag, else None."""
-    return value if isinstance(value, str) and LANGUAGE.match(value) and len(value) <= 35 else None
+    return (
+        value
+        if isinstance(value, str) and LANGUAGE.match(value) and len(value) <= 35
+        else None
+    )
 
 
 def language_key(tag: Any) -> str | None:
@@ -130,11 +176,13 @@ def normalize_summary(raw: Any) -> tuple[dict[str, Any], list[str]]:
     timeline = []
     for row in many("timeline"):
         row = row if isinstance(row, dict) else {}
-        time = row.get("time") if isinstance(row.get("time"), str) else ""
-        time = time.strip()
+        raw_time = row.get("time")
+        time = raw_time.strip() if isinstance(raw_time, str) else ""
         topic = _text(row.get("topic"), LIMITS["topic"], cut, "timeline.topic")
         if topic:
-            timeline.append({"time": time if TIMESTAMP.match(time) else "", "topic": topic})
+            timeline.append(
+                {"time": time if TIMESTAMP.match(time) else "", "topic": topic}
+            )
 
     key_ideas = []
     for row in many("keyIdeas"):
@@ -144,7 +192,9 @@ def normalize_summary(raw: Any) -> tuple[dict[str, Any], list[str]]:
         if idea or detail:
             key_ideas.append({"idea": idea, "detail": detail})
 
-    flags = [f for f in (_text(v, LIMITS["flag"], cut, "flags") for v in many("flags")) if f]
+    flags = [
+        f for f in (_text(v, LIMITS["flag"], cut, "flags") for v in many("flags")) if f
+    ]
     bottom_line = _text(raw.get("bottomLine"), LIMITS["bottomLine"], cut, "bottomLine")
     if not bottom_line and not key_ideas:
         raise ValueError("summary needs a bottomLine or at least one key idea")
@@ -152,7 +202,11 @@ def normalize_summary(raw: Any) -> tuple[dict[str, Any], list[str]]:
     rating = raw.get("rating")
     rating = rating.strip().lower() if isinstance(rating, str) else None
     duration = raw.get("durationSeconds")
-    if isinstance(duration, bool) or not isinstance(duration, int) or not 0 <= duration <= MAX_DURATION_SECONDS:
+    if (
+        isinstance(duration, bool)
+        or not isinstance(duration, int)
+        or not 0 <= duration <= MAX_DURATION_SECONDS
+    ):
         duration = None
     language = language_tag(raw.get("language"))
 
@@ -179,8 +233,11 @@ def one_line(text: str, limit: int) -> str:
 
 # ------------------------------------------------------------------ output
 
+
 class ItemOut(BaseModel):
-    item_id: str | None = Field(description="Server id of the item. Null if the server has not stored it yet.")
+    item_id: str | None = Field(
+        description="Server id of the item. Null if the server has not stored it yet."
+    )
     platform: str
     platform_id: str
     url: str = Field(description="Canonical link to the item.")
@@ -198,12 +255,18 @@ class EntryOut(BaseModel):
     error: str | None = Field(None, description="One-line reason when state is failed.")
     attempts: int = Field(description="How many times the entry has been claimed.")
     has_summary: bool
-    summary_source: Literal["own", "shared"] | None = Field(None, description="own: written by one of your runs. shared: a copy of "
-                                                            "the summary another user's run saved for the same item.")
+    summary_source: Literal["own", "shared"] | None = Field(
+        None,
+        description="own: written by one of your runs. shared: a copy of "
+        "the summary another user's run saved for the same item.",
+    )
     requested_at: str | None = None
     claimed_at: str | None = None
     lease_expires_at: str | None = None
-    lease_expired: bool = Field(False, description="True when a claimed entry ran out of time; claim_next will hand it out again.")
+    lease_expired: bool = Field(
+        False,
+        description="True when a claimed entry ran out of time; claim_next will hand it out again.",
+    )
     summarized_at: str | None = None
     failed_at: str | None = None
 
@@ -219,23 +282,44 @@ class SummaryOut(BaseModel):
     creator: str | None = None
     durationSeconds: int | None = None
     language: str | None = Field(None, description="Language of the item.")
-    summaryLanguage: str | None = Field(None, description="Language the summary is written in.")
+    summaryLanguage: str | None = Field(
+        None, description="Language the summary is written in."
+    )
 
 
 class ResolveResult(BaseModel):
     item: ItemOut
-    supported: bool = Field(description="False for a platform the server recognises but cannot queue yet.")
-    exists: bool | None = Field(description="False if the platform says there is no such item. Null if it could not be asked.")
-    metadata_from: Literal["stored", "platform", "none"] = Field(description="Where title and creator came from.")
-    library_state: State | None = Field(description="State of this item in your own library, or null if it is not there.")
-    shared_summary_available: bool = Field(False, description="True when another user's run already summarized this item in "
-                                           "your summary language and you use shared summaries; enqueue will copy it "
-                                           "instead of queueing.")
+    supported: bool = Field(
+        description="False for a platform the server recognises but cannot queue yet."
+    )
+    exists: bool | None = Field(
+        description="False if the platform says there is no such item. Null if it could not be asked."
+    )
+    metadata_from: Literal["stored", "platform", "none"] = Field(
+        description="Where title and creator came from."
+    )
+    library_state: State | None = Field(
+        description="State of this item in your own library, or null if it is not there."
+    )
+    shared_summary_available: bool = Field(
+        False,
+        description="True when another user's run already summarized this item in "
+        "your summary language and you use shared summaries; enqueue will copy it "
+        "instead of queueing.",
+    )
 
 
 class EnqueueResult(BaseModel):
-    outcome: Literal["queued", "requeued", "reused", "already_queued", "already_processing", "already_done"] = Field(
-        description="reused: the item was already summarized by another user's run; a copy is now in your library and nothing was queued.")
+    outcome: Literal[
+        "queued",
+        "requeued",
+        "reused",
+        "already_queued",
+        "already_processing",
+        "already_done",
+    ] = Field(
+        description="reused: the item was already summarized by another user's run; a copy is now in your library and nothing was queued."
+    )
     entry: EntryOut
 
 
@@ -245,17 +329,30 @@ class QueueResult(BaseModel):
 
 
 class ClaimResult(BaseModel):
-    entry: EntryOut | None = Field(description="The claimed entry, or null when nothing is waiting.")
-    reused: list[EntryOut] = Field(default_factory=list, description="Waiting entries that were completed just now from a summary "
-                                   "another user's run had saved. They need no work.")
+    entry: EntryOut | None = Field(
+        description="The claimed entry, or null when nothing is waiting."
+    )
+    reused: list[EntryOut] = Field(
+        default_factory=list,
+        description="Waiting entries that were completed just now from a summary "
+        "another user's run had saved. They need no work.",
+    )
 
 
 class SaveResult(BaseModel):
     entry: EntryOut
-    truncated: list[str] = Field(description="Fields that were longer than the limit and were cut.")
-    shared: bool = Field(False, description="True when this summary was also stored as a shared version of the item.")
-    shared_default: bool = Field(False, description="True when your version is the one other users receive. The first version "
-                                 "in a language is; later ones are kept and only handed out after a review picks them.")
+    truncated: list[str] = Field(
+        description="Fields that were longer than the limit and were cut."
+    )
+    shared: bool = Field(
+        False,
+        description="True when this summary was also stored as a shared version of the item.",
+    )
+    shared_default: bool = Field(
+        False,
+        description="True when your version is the one other users receive. The first version "
+        "in a language is; later ones are kept and only handed out after a review picks them.",
+    )
 
 
 class FailResult(BaseModel):
@@ -275,7 +372,9 @@ class LibraryRow(BaseModel):
 class LibraryResult(BaseModel):
     entries: list[LibraryRow]
     total: int = Field(description="Number of matching entries across all pages.")
-    next_cursor: str | None = Field(description="Pass as cursor to get the next page. Null on the last page.")
+    next_cursor: str | None = Field(
+        description="Pass as cursor to get the next page. Null on the last page."
+    )
 
 
 class SummaryResult(BaseModel):
@@ -286,11 +385,20 @@ class SummaryResult(BaseModel):
 class DeleteResult(BaseModel):
     deleted: bool = Field(description="False if the item was not in your library.")
     item_id: str | None
-    withdrawn: int = Field(0, description="How many shared versions you had contributed for this item were removed.")
+    withdrawn: int = Field(
+        0,
+        description="How many shared versions you had contributed for this item were removed.",
+    )
 
 
 class SettingsOut(BaseModel):
-    summary_language: str = Field(description="Language your summaries are written in. Shared summaries are only reused in this language.")
-    share_summaries: bool = Field(description="Whether summaries you save are shared with other users by default.")
-    use_shared_summaries: bool = Field(description="Whether adding an item reuses a summary another user's run already saved.")
+    summary_language: str = Field(
+        description="Language your summaries are written in. Shared summaries are only reused in this language."
+    )
+    share_summaries: bool = Field(
+        description="Whether summaries you save are shared with other users by default."
+    )
+    use_shared_summaries: bool = Field(
+        description="Whether adding an item reuses a summary another user's run already saved."
+    )
     page_url: str | None = Field(description="Address of your library page, if set.")

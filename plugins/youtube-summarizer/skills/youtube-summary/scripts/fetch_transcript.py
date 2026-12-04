@@ -14,6 +14,7 @@ Backends, tried in order:
                               declared in the header above into uv's cache)
   2. yt-dlp                  (if on PATH)
 """
+
 import argparse
 import json
 import os
@@ -53,7 +54,11 @@ def extract_video_id(s: str) -> str:
             cand = q["v"][0]
         else:
             parts = [p for p in u.path.split("/") if p]
-            cand = parts[1] if len(parts) >= 2 and parts[0] in ("shorts", "live", "embed", "v", "e") else ""
+            cand = (
+                parts[1]
+                if len(parts) >= 2 and parts[0] in ("shorts", "live", "embed", "v", "e")
+                else ""
+            )
     else:
         cand = ""
     if not ID_RE.match(cand):
@@ -86,6 +91,7 @@ def rerun_with_uv_if_needed() -> None:
         return  # already running under uv: do not loop
     try:
         import youtube_transcript_api  # noqa: F401
+
         return
     except ImportError:
         pass
@@ -125,23 +131,36 @@ def via_ytdlp(vid: str, langs: list[str]):
         return None
     with tempfile.TemporaryDirectory() as d:
         cmd = [
-            exe, "--skip-download", "--write-subs", "--write-auto-subs",
-            "--sub-format", "json3", "--sub-langs", ",".join(l + ".*" for l in langs) + ",.*",
-            "-o", os.path.join(d, "%(id)s.%(ext)s"), "--print", "%(duration)s",
-            "--no-simulate", "--quiet", "--no-warnings",
+            exe,
+            "--skip-download",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-format",
+            "json3",
+            "--sub-langs",
+            ",".join(code + ".*" for code in langs) + ",.*",
+            "-o",
+            os.path.join(d, "%(id)s.%(ext)s"),
+            "--print",
+            "%(duration)s",
+            "--no-simulate",
+            "--quiet",
+            "--no-warnings",
             f"https://www.youtube.com/watch?v={vid}",
         ]
         subprocess.run(cmd, check=True, capture_output=True, text=True)
         files = sorted(f for f in os.listdir(d) if f.endswith(".json3"))
         if not files:
             raise RuntimeError("no captions available for this video")
+
         # prefer requested languages in order
         def rank(f):
             lang = f.split(".")[-2]
-            for i, l in enumerate(langs):
-                if lang == l or lang.startswith(l + "-"):
+            for i, code in enumerate(langs):
+                if lang == code or lang.startswith(code + "-"):
                     return i
             return len(langs)
+
         f = min(files, key=rank)
         with open(os.path.join(d, f), encoding="utf-8") as fh:
             ev = json.load(fh).get("events", [])
@@ -175,12 +194,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("video")
     ap.add_argument("--lang", default="en")
-    ap.add_argument("--max-chars", type=int, default=60000,
-                    help="above this, write the transcript to a file instead of stdout")
+    ap.add_argument(
+        "--max-chars",
+        type=int,
+        default=60000,
+        help="above this, write the transcript to a file instead of stdout",
+    )
     a = ap.parse_args()
 
     vid = extract_video_id(a.video)
-    langs = [l.strip() for l in a.lang.split(",") if l.strip()]
+    langs = [c.strip() for c in a.lang.split(",") if c.strip()]
     rerun_with_uv_if_needed()
 
     result, errors = None, []
@@ -196,8 +219,10 @@ def main():
     if result is None:
         if not errors:
             sys.exit(NO_BACKEND_MSG)
-        sys.exit("error: could not fetch transcript (captions may be disabled, "
-                 "or the video is private/age-restricted).\n" + "\n".join(errors))
+        sys.exit(
+            "error: could not fetch transcript (captions may be disabled, "
+            "or the video is private/age-restricted).\n" + "\n".join(errors)
+        )
 
     segs, lang = result
     lines = merge(segs)
@@ -221,7 +246,10 @@ def main():
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(text)
         print("\n".join(header))
-        print(f"Transcript is long ({len(text):,} chars, {len(body)} lines); saved to: {path}")
+        print(
+            f"Transcript is long ({len(text):,} chars, {len(body)} lines); "
+            f"saved to: {path}"
+        )
         print("Read it in chunks and summarize section by section.")
     else:
         sys.stdout.write(text)

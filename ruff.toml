@@ -1,0 +1,7 @@
+target-version = "py39"
+line-length = 88
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+# Line width is enforced by `ruff format`; long strings/comments are allowed.
+ignore = ["E501"]

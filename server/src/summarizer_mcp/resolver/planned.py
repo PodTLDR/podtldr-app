@@ -36,7 +36,12 @@ class ApplePodcastsProvider(_MatchOnly):
         episode = parse_qs(url.query).get("i", [""])[0]
         if "podcast" not in parts or not show or not re.fullmatch(r"\d{1,20}", episode):
             return None
-        return LinkMatch(self.platform, episode, f"https://podcasts.apple.com/podcast/id{show}?i={episode}", "audio")
+        return LinkMatch(
+            self.platform,
+            episode,
+            f"https://podcasts.apple.com/podcast/id{show}?i={episode}",
+            "audio",
+        )
 
 
 class XiaoyuzhouProvider(_MatchOnly):
@@ -44,11 +49,20 @@ class XiaoyuzhouProvider(_MatchOnly):
 
     def match(self, url: SplitResult) -> LinkMatch | None:
         parts = path_parts(url)
-        if bare_host(url) != "xiaoyuzhoufm.com" or len(parts) != 2 or parts[0] != "episode":
+        if (
+            bare_host(url) != "xiaoyuzhoufm.com"
+            or len(parts) != 2
+            or parts[0] != "episode"
+        ):
             return None
         if not re.fullmatch(r"[0-9a-f]{24}", parts[1]):
             return None
-        return LinkMatch(self.platform, parts[1], f"https://www.xiaoyuzhoufm.com/episode/{parts[1]}", "audio")
+        return LinkMatch(
+            self.platform,
+            parts[1],
+            f"https://www.xiaoyuzhoufm.com/episode/{parts[1]}",
+            "audio",
+        )
 
 
 class BilibiliProvider(_MatchOnly):
@@ -58,7 +72,11 @@ class BilibiliProvider(_MatchOnly):
 
     def match(self, url: SplitResult) -> LinkMatch | None:
         parts = path_parts(url)
-        if bare_host(url, ("www.", "m.")) != "bilibili.com" or len(parts) < 2 or parts[0] != "video":
+        if (
+            bare_host(url, ("www.", "m.")) != "bilibili.com"
+            or len(parts) < 2
+            or parts[0] != "video"
+        ):
             return None
         if not re.fullmatch(r"BV[0-9A-Za-z]{10}", parts[1]):
             return None
@@ -66,8 +84,18 @@ class BilibiliProvider(_MatchOnly):
         if not re.fullmatch(r"[1-9]\d{0,3}", page):
             page = "1"
         if page == "1":
-            return LinkMatch(self.platform, parts[1], f"https://www.bilibili.com/video/{parts[1]}", "video")
-        return LinkMatch(self.platform, f"{parts[1]}/p{page}", f"https://www.bilibili.com/video/{parts[1]}?p={page}", "video")
+            return LinkMatch(
+                self.platform,
+                parts[1],
+                f"https://www.bilibili.com/video/{parts[1]}",
+                "video",
+            )
+        return LinkMatch(
+            self.platform,
+            f"{parts[1]}/p{page}",
+            f"https://www.bilibili.com/video/{parts[1]}?p={page}",
+            "video",
+        )
 
 
 class SpotifyProvider(_MatchOnly):
@@ -79,8 +107,17 @@ class SpotifyProvider(_MatchOnly):
         parts = path_parts(url)
         if parts and re.fullmatch(r"intl-[a-z]{2}", parts[0]):
             parts = parts[1:]
-        if bare_host(url) != "open.spotify.com" or len(parts) != 2 or parts[0] != "episode":
+        if (
+            bare_host(url) != "open.spotify.com"
+            or len(parts) != 2
+            or parts[0] != "episode"
+        ):
             return None
         if not re.fullmatch(r"[0-9A-Za-z]{22}", parts[1]):
             return None
-        return LinkMatch(self.platform, parts[1], f"https://open.spotify.com/episode/{parts[1]}", "audio")
+        return LinkMatch(
+            self.platform,
+            parts[1],
+            f"https://open.spotify.com/episode/{parts[1]}",
+            "audio",
+        )

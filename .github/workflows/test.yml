@@ -1,0 +1,75 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  unit:
+    name: Type check and unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      # --locked fails when uv.lock is out of date with pyproject.toml.
+      - run: uv sync --locked
+      - name: Type check
+        run: uv run mypy
+      - run: uv run pytest tests/unit
+
+  database:
+    name: Migrations and integration tests
+    runs-on: ubuntu-latest
+    env:
+      SUMMARIZER_SITE_URL: http://127.0.0.1:8780
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v3.2.0
+        with:
+          version: 3.0.0
+      - name: Make a throwaway signing key
+        run: |
+          echo '[]' > supabase/signing_keys.json
+          supabase gen signing-key --algorithm ES256 --append
+      # Applies every migration to an empty database; fails on any SQL error.
+      - name: Start the local stack
+        run: supabase start
+      - name: Lint the database schema
+        run: supabase db lint --level warning --fail-on error
+      - name: Write server/.env for the local stack
+        run: |
+          eval "$(supabase status -o env)"
+          {
+            echo "PUBLIC_BASE_URL=$SUMMARIZER_SITE_URL"
+            echo "SUPABASE_URL=$API_URL"
+            echo "SUPABASE_PUBLISHABLE_KEY=$PUBLISHABLE_KEY"
+            echo "SUPABASE_SECRET_KEY=$SECRET_KEY"
+          } > server/.env
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - name: Integration tests
+        working-directory: server
+        run: |
+          uv sync --locked
+          uv run pytest tests/integration -ra | tee pytest.log
+          # The fixtures skip when the stack is unreachable; in CI that is a failure.
+          if grep -Eq '[0-9]+ skipped' pytest.log; then
+            echo "::error::Integration tests were skipped"
+            exit 1
+          fi
+      - name: Stop the local stack
+        if: always()
+        run: supabase stop --no-backup

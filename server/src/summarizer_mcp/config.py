@@ -17,7 +17,9 @@ def _http_url(v: str) -> str:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
 
     # The address users type, without /mcp. Goes into sign-in discovery.
     public_base_url: str
