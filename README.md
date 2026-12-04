@@ -5,9 +5,11 @@ Paste a YouTube URL and get a TL;DR, timestamped highlights (linked to the momen
 ## Install
 
 ```
-/plugin marketplace add /path/to/youtube-summarizer
+/plugin marketplace add PodTLDR/podtldr-app
 /plugin install youtube-summarizer@youtube-tools
 ```
+
+From a local clone, use the clone's path instead: `/plugin marketplace add ./podtldr-app`.
 
 Fetching transcripts needs one of these:
 
@@ -43,3 +45,11 @@ Without the config file, the plugin does not save anything and works as before.
 ## Server (in progress)
 
 The queue and the library are moving out of the page and behind a remote MCP server. The server is in [`server/`](server/README.md) and its database in `supabase/`. The plugin and the page do not use it yet.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE). The vendored supabase-js in `server/src/summarizer_mcp/static/vendor/` keeps its own MIT license.

@@ -5,9 +5,11 @@ Paste a YouTube URL and get a TL;DR, timestamped highlights (linked to the momen
 ## Install
 
 ```
-/plugin marketplace add /path/to/youtube-summarizer
+/plugin marketplace add PodTLDR/podtldr-app
 /plugin install youtube-summarizer@youtube-tools
 ```
+
+From a local clone, use the clone's path instead: `/plugin marketplace add ./podtldr-app`.
 
 Fetching transcripts needs one of these:
 
@@ -39,3 +41,7 @@ Then:
 - Paste links on the page to queue them. Run `/yt-queue` in Claude Code to summarize the queue, up to 5 videos per run.
 
 Without the config file, the plugin does not save anything and works as before.
+
+## License
+
+[MIT](../../LICENSE).

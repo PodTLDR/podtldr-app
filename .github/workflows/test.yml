@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# Jobs get a read-only token unless they ask for more.
+permissions:
+  contents: read
+
 defaults:
   run:
     shell: bash
@@ -17,8 +21,8 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.15"
           enable-cache: true
@@ -34,8 +38,8 @@ jobs:
     env:
       SUMMARIZER_SITE_URL: http://127.0.0.1:8780
     steps:
-      - uses: actions/checkout@v7
-      - uses: supabase/setup-cli@v3.2.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
         with:
           version: 3.0.0
       - name: Make a throwaway signing key
@@ -56,7 +60,7 @@ jobs:
             echo "SUPABASE_PUBLISHABLE_KEY=$PUBLISHABLE_KEY"
             echo "SUPABASE_SECRET_KEY=$SECRET_KEY"
           } > server/.env
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.15"
           enable-cache: true
@@ -78,7 +82,7 @@ jobs:
     name: Docker image
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Build
         run: docker build -t summarizer-mcp:ci server/
       # Placeholder settings: enough to start and serve /health without Supabase.

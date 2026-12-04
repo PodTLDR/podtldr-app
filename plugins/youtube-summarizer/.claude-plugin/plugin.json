@@ -2,6 +2,12 @@
   "name": "youtube-summarizer",
   "version": "0.2.0",
   "description": "Summarize a YouTube video into highlights and key takeaways from its transcript.",
+  "author": {
+    "name": "PodTLDR",
+    "url": "https://github.com/PodTLDR"
+  },
+  "homepage": "https://github.com/PodTLDR/podtldr-app",
+  "repository": "https://github.com/PodTLDR/podtldr-app",
   "keywords": [
     "youtube",
     "summary",

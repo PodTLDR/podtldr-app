@@ -1,0 +1,52 @@
+name: Bug report
+description: Something does not work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include API keys, tokens, `.env` contents or private video links. For security problems, use the security link instead of this form.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Claude Code plugin (/yt-summary, /yt-queue, skill)
+        - Summary page
+        - MCP server
+        - Database / migrations
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `/yt-summary https://www.youtube.com/watch?v=...`
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output or logs
+      description: Error messages or log lines. Remove anything secret first.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Plugin version from `plugin.json`, or the commit you run.
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Claude Code version, Python and uv versions as relevant.
