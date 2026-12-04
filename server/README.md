@@ -157,7 +157,7 @@ It needs `gcloud` signed in, billing enabled on the project, Docker, and the hos
 
 - The Supabase secret key is stored in Secret Manager and mounted as `SUPABASE_SECRET_KEY`. The service runs as its own service account, which can read that one secret and nothing else.
 - Invocations are unauthenticated at Google's side; the server does its own sign-in.
-- `PUBLIC_BASE_URL` is the address clients use, and the only Host the MCP endpoint accepts. Without it the script uses the service's `run.app` address. For a custom domain, map it first, then run again with `PUBLIC_BASE_URL=https://<domain>`.
+- `PUBLIC_BASE_URL` is the address clients use, and the only Host the MCP endpoint accepts. It defaults to `https://mcp.podtldr.app`, the domain mapped to the service, so a plain redeploy keeps that address. For a service with no domain mapped yet, pass `PUBLIC_BASE_URL=run.app` to use the service's `run.app` address; map a domain later and run again with `PUBLIC_BASE_URL=https://<domain>`.
 - `FORWARDED_ALLOW_IPS=*`: the container is reachable only through Google's front end, whose address is not fixed.
 - After the first deploy, set the Supabase project's **Site URL** to the same address (step 4 below).
 

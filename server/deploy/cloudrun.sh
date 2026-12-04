@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Deploy the summarizer MCP server to Google Cloud Run.
 #
-#   PROJECT=<gcp project id> PUBLIC_BASE_URL=https://<host> server/deploy/cloudrun.sh
+#   PROJECT=<gcp project id> server/deploy/cloudrun.sh
 #
 # Needs: gcloud (signed in, billing enabled on the project), docker, and an untracked
 # env file with SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY and SUPABASE_SECRET_KEY
 # (default server/.env.hosted). The secret key goes to Secret Manager over stdin;
 # it is never put on a command line, in an environment variable of the service, or printed.
 #
-# First deploy: leave PUBLIC_BASE_URL unset to use the service's run.app address, then
-# map a custom domain and run again with PUBLIC_BASE_URL=https://<custom domain>.
+# PUBLIC_BASE_URL defaults to https://mcp.podtldr.app, the domain mapped to the service.
+# A deploy without it must not move the server off that address, because the server
+# rejects any other Host. For a service with no domain mapped yet (a first deploy, or
+# another project), pass PUBLIC_BASE_URL=run.app to use the service's run.app address.
 set -euo pipefail
 
 : "${PROJECT:?set PROJECT to the Google Cloud project id}"
@@ -18,6 +20,7 @@ SERVICE="${SERVICE:-summarizer-mcp}"
 ENV_FILE="${ENV_FILE:-$(dirname "$0")/../.env.hosted}"
 MIN_INSTANCES="${MIN_INSTANCES:-0}"     # 0 = scale to zero (free tier); 1 = one warm instance
 MAX_INSTANCES="${MAX_INSTANCES:-2}"
+PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-https://mcp.podtldr.app}"
 SECRET="${SERVICE}-supabase-secret-key"
 REPO="${SERVICE}"
 SA="${SERVICE}-run"
@@ -66,7 +69,7 @@ deploy() {
     --set-secrets "SUPABASE_SECRET_KEY=${SECRET}:latest"
 }
 
-if [ -z "${PUBLIC_BASE_URL:-}" ]; then
+if [ "$PUBLIC_BASE_URL" = "run.app" ]; then
   # The run.app address is only known after the first deploy, and the server rejects
   # any other Host, so deploy once with a placeholder and again with the real address.
   url="$(g run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)' 2>/dev/null || true)"
