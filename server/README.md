@@ -161,6 +161,19 @@ It needs `gcloud` signed in, billing enabled on the project, Docker, and the hos
 - `FORWARDED_ALLOW_IPS=*`: the container is reachable only through Google's front end, whose address is not fixed.
 - After the first deploy, set the Supabase project's **Site URL** to the same address (step 4 below).
 
+### Cold start
+
+With `MIN_INSTANCES=0` the first request after about 15 idle minutes waits for a new instance, and Claude's connector gives up on sign-in discovery after 10 seconds. The container itself starts in about 0.6 s; nearly all of the wait is Python importing about a thousand modules, because every file read goes through Cloud Run's sandbox and costs milliseconds (about 6 ms per module there, 0.4 ms on a laptop). So the image build runs [`deploy/zip_imports.py`](deploy/zip_imports.py), which packs the standard library and the pure-Python packages into two zip archives that Python imports from directly. Packages with compiled extensions, `certifi`, `summarizer_mcp` itself and all `*.dist-info` metadata stay ordinary files.
+
+Measured on 4 Dec 2026 in `asia-southeast1` (1 vCPU, 512 MiB, startup CPU boost, first-generation environment), one `GET /health` per revision, each after its instance had been gone for 30 minutes or more:
+
+| Image | Cold requests | Median | Worst |
+| --- | --- | --- | --- |
+| Before (files) | 6 | 7.5 s | 9.2 s |
+| After (zip archives) | 6 | 4.1 s | 4.8 s |
+
+The same comparison on Python 3.13, twelve requests each, gave 6.9 s and 9.9 s before, 3.7 s and 4.8 s after. A request that arrives a minute or two after an instance shut down is faster than these (3.6 s before the change), because the host still has the image cached; measure after a long idle. If the start ever creeps back towards 10 seconds, `MIN_INSTANCES=1` removes it at the cost of one always-on instance.
+
 Cloud Run domain mappings are a preview feature that Google does not recommend for production; they need the domain verified in Search Console and a DNS record with any CDN proxy off.
 
 ## Hosted Supabase settings

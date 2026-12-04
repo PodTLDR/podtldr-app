@@ -100,6 +100,15 @@ jobs:
           # Without a token, /mcp must refuse the request.
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8780/mcp)
           [ "$code" = 401 ] || { echo "::error::/mcp returned $code, expected 401"; exit 1; }
+      # deploy/zip_imports.py: the start-up time on Cloud Run depends on this.
+      - name: Modules are imported from the zip archives
+        run: |
+          docker exec smoke python -c "
+          import json, fastmcp, summarizer_mcp
+          assert '.zip/' in json.__file__, json.__file__
+          assert '.zip/' in fastmcp.__file__, fastmcp.__file__
+          assert '.zip/' not in summarizer_mcp.__file__, summarizer_mcp.__file__
+          "
       - name: Container logs
         if: always()
         run: docker logs smoke || true
