@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from importlib import resources
 from typing import Annotated, Any, Literal
 
+import fastmcp
 import httpx
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -174,6 +175,11 @@ def create_server(settings: Settings, registry: Registry | None = None,
             audience="authenticated",
         ),
     )
+    # No listen streams. The tool list never changes, so a `subscriptions/listen` stream would
+    # carry nothing, yet a client holds it open for as long as it runs: on a host that bills by
+    # request time and scales to zero, one idle client would keep an instance busy around the clock.
+    # With this off the method answers METHOD_NOT_FOUND and listChanged is advertised as false.
+    fastmcp.settings.enable_subscriptions_listen = False
     mcp = FastMCP(settings.service_name, instructions=INSTRUCTIONS, version=__version__, auth=auth,
                   lifespan=lifespan, mask_error_details=True)
 

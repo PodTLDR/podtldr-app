@@ -147,6 +147,24 @@ docker run --rm --read-only --cap-drop ALL --env-file server/.env \
 
 claude.ai reads sign-in discovery from `/.well-known/oauth-authorization-server/auth/v1`. Hosted Supabase serves that path; the local stack answers 404. So a test from claude.ai needs a hosted Supabase project, not the local stack.
 
+## Deploying to Google Cloud Run
+
+[`deploy/cloudrun.sh`](deploy/cloudrun.sh) builds the amd64 image, pushes it to Artifact Registry and deploys one public Cloud Run service that scales to zero. Cloud Run terminates HTTPS, so there is no proxy or certificate to run.
+
+```bash
+PROJECT=<gcp project id> server/deploy/cloudrun.sh
+```
+
+It needs `gcloud` signed in, billing enabled on the project, Docker, and the hosted values in the untracked `server/.env.hosted`. Options are environment variables: `REGION` (default `asia-southeast1`), `SERVICE`, `MIN_INSTANCES` (default 0; 1 keeps one instance warm and is billed around the clock), `MAX_INSTANCES`, `PUBLIC_BASE_URL`.
+
+- The Supabase secret key is stored in Secret Manager and mounted as `SUPABASE_SECRET_KEY`. The service runs as its own service account, which can read that one secret and nothing else.
+- Invocations are unauthenticated at Google's side; the server does its own sign-in.
+- `PUBLIC_BASE_URL` is the address clients use, and the only Host the MCP endpoint accepts. Without it the script uses the service's `run.app` address. For a custom domain, map it first, then run again with `PUBLIC_BASE_URL=https://<domain>`.
+- `FORWARDED_ALLOW_IPS=*`: the container is reachable only through Google's front end, whose address is not fixed.
+- After the first deploy, set the Supabase project's **Site URL** to the same address (step 4 below).
+
+Cloud Run domain mappings are a preview feature that Google does not recommend for production; they need the domain verified in Search Console and a DNS record with any CDN proxy off.
+
 ## Hosted Supabase settings
 
 Verified on 4 Dec 2026 against a new hosted project, with this server running on the owner's machine. A confirmed throwaway user signed in through the hosted OAuth flow (client registration, authorization, consent, token) and called every tool on a real YouTube link; a tampered token was refused; the same token could read its own rows directly and could not write `items`. The user and its rows were deleted afterwards. Not verified on hosted: the consent page's own sign-up with a confirmation email, the two-user tests, and the server at a public address.
