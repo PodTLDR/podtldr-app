@@ -39,3 +39,7 @@ Then:
 - Paste links on the page to queue them. Run `/yt-queue` in Claude Code to summarize the queue, up to 5 videos per run.
 
 Without the config file, the plugin does not save anything and works as before.
+
+## Server (in progress)
+
+The queue and the library are moving out of the page and behind a remote MCP server. The server is in [`server/`](server/README.md) and its database in `supabase/`. The plugin and the page do not use it yet.

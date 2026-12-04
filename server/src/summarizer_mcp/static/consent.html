@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>__SERVICE_NAME__: allow access</title>
+<link rel="stylesheet" href="/oauth/static/consent.css">
+</head>
+<body data-service="__SERVICE_NAME__" data-supabase-url="__SUPABASE_URL__" data-supabase-key="__SUPABASE_KEY__">
+<main>
+  <p class="brand">__SERVICE_NAME__</p>
+
+  <section id="loading"><p class="muted">Checking your sign-in…</p></section>
+
+  <section id="problem" hidden>
+    <h1>This link can't be used</h1>
+    <p id="problem-text"></p>
+    <p class="muted">Go back to the app you were connecting and start again.</p>
+  </section>
+
+  <form id="login" hidden novalidate>
+    <h1>Sign in to continue</h1>
+    <p class="muted">An app wants to connect to your queue and library. Sign in first; you decide on the next step.</p>
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" minlength="8" required>
+    <p id="login-msg" class="msg" role="alert"></p>
+    <div class="row">
+      <button type="submit" class="primary" data-mode="in">Sign in</button>
+      <button type="submit" data-mode="up">Create account</button>
+    </div>
+  </form>
+
+  <section id="consent" hidden>
+    <h1>Allow <span id="client"></span> to use your library?</h1>
+    <p>It will be able to read, add to, change and delete your queue and your saved summaries. It can't see anyone else's.</p>
+    <dl>
+      <dt>After you choose, you return to</dt>
+      <dd id="redirect"></dd>
+      <dt>Signed in as</dt>
+      <dd><span id="who"></span> <button type="button" id="signout" class="link">Use another account</button></dd>
+    </dl>
+    <p class="muted">The app's name is whatever the app calls itself. Only allow this if you just started connecting an app yourself.</p>
+    <p id="consent-msg" class="msg" role="alert"></p>
+    <div class="row">
+      <button type="button" id="approve" class="primary">Allow</button>
+      <button type="button" id="deny">Deny</button>
+    </div>
+  </section>
+</main>
+<script src="/oauth/static/vendor/supabase-js-2.120.0.umd.js"></script>
+<script src="/oauth/static/consent.js"></script>
+</body>
+</html>
