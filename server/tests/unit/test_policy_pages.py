@@ -1,0 +1,42 @@
+"""The privacy and terms pages are public, self-contained and linked from the consent page."""
+
+import pytest
+from starlette.testclient import TestClient
+
+from summarizer_mcp.app import create_asgi
+from summarizer_mcp.config import Settings
+
+
+@pytest.fixture
+def client():
+    settings = Settings(
+        public_base_url="https://summarizer.example.com",
+        supabase_url="https://example.supabase.co",
+        supabase_publishable_key="publishable",
+        supabase_secret_key="secret",
+    )
+    return TestClient(create_asgi(settings), base_url="https://summarizer.example.com")
+
+
+@pytest.mark.parametrize(
+    ("path", "heading", "other"),
+    [
+        ("/privacy", "Privacy Policy", "/terms"),
+        ("/terms", "Terms of Service", "/privacy"),
+    ],
+)
+def test_policy_page(client, path, heading, other):
+    r = client.get(path)
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    assert "unsafe-inline" not in r.headers["content-security-policy"]
+    assert f"<h1>{heading}</h1>" in r.text
+    assert f'href="{other}"' in r.text
+    assert "<script" not in r.text and "noindex" not in r.text
+    assert "info@podtldr.app" in r.text
+
+
+def test_consent_page_links_policies(client):
+    page = client.get("/oauth/consent?authorization_id=abcdefgh").text
+    assert 'href="/privacy"' in page and 'href="/terms"' in page
+    assert client.get("/oauth/static/privacy.html").status_code == 404

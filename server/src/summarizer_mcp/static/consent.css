@@ -29,3 +29,12 @@ dt { font-size: .8rem; color: var(--muted); }
 dd { margin: 0 0 .7rem; overflow-wrap: anywhere; }
 dd:last-child { margin-bottom: 0; }
 .msg { min-height: 1.4em; margin: .8rem 0 0; color: var(--danger); font-size: .92rem; white-space: pre-wrap; }
+button.wide { width: 100%; font-weight: 600; }
+.or { margin: 1rem 0 0; text-align: center; }
+main.doc { max-width: 42rem; }
+.doc h2 { margin: 1.75rem 0 .5rem; font-size: 1.05rem; }
+.doc ul { margin: 0 0 1rem; padding-left: 1.2rem; }
+.doc li { margin-bottom: .45rem; }
+a { color: var(--accent); }
+.foot { margin: 2rem 0 0; padding-top: 1rem; border-top: 1px solid var(--line); }
+.legal { margin: 1.5rem 0 0; font-size: .82rem; text-align: center; }

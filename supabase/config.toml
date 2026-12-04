@@ -60,3 +60,12 @@ enable_confirmations = false
 enabled = true
 authorization_url_path = "/oauth/consent"
 allow_dynamic_registration = true
+
+# "Continue with Google" on the consent page. Off locally unless you have a Google
+# OAuth web client whose redirect URIs include http://127.0.0.1:63321/auth/v1/callback;
+# then set enabled = true and put both values in the environment before `supabase start`.
+[auth.external.google]
+enabled = false
+client_id = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"
+skip_nonce_check = false

@@ -22,6 +22,8 @@
   <form id="login" hidden novalidate>
     <h1>Sign in to continue</h1>
     <p class="muted">An app wants to connect to your queue and library. Sign in first; you decide on the next step.</p>
+    <button type="button" id="google" class="wide">Continue with Google</button>
+    <p class="or muted">or use email</p>
     <label for="email">Email</label>
     <input id="email" type="email" autocomplete="username" required>
     <label for="password">Password</label>
@@ -49,6 +51,7 @@
       <button type="button" id="deny">Deny</button>
     </div>
   </section>
+  <p class="legal muted"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
 </main>
 <script src="/oauth/static/vendor/supabase-js-2.120.0.umd.js"></script>
 <script src="/oauth/static/consent.js"></script>

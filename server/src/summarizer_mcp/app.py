@@ -915,6 +915,20 @@ def create_server(
             },
         )
 
+    # Public policy pages, linked from the consent page and Google's sign-in screen.
+    doc_headers = {**page_headers, "Cache-Control": "public, max-age=3600"}
+    docs = {name: _static(f"{name}.html") for name in ("privacy", "terms")}
+
+    async def policy_doc(request: Request) -> Response:
+        return Response(
+            docs[request.url.path.strip("/")],
+            media_type="text/html; charset=utf-8",
+            headers=doc_headers,
+        )
+
+    for name in docs:
+        mcp.custom_route(f"/{name}", methods=["GET"])(policy_doc)
+
     @mcp.custom_route("/health", methods=["GET"])
     async def health(request: Request) -> JSONResponse:
         return JSONResponse(

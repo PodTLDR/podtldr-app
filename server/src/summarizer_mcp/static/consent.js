@@ -21,6 +21,10 @@
   if (!window.supabase || !window.supabase.createClient) {
     return problem("The page did not load completely. Reload and try again.");
   }
+  // A failed Google sign-in comes back with the reason in the fragment or query.
+  // Read it before the client starts, since the client clears the fragment.
+  var failed = new URLSearchParams(location.hash.slice(1)).get("error_description") ||
+    new URLSearchParams(location.search).get("error_description");
   var sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey);
 
   function leave(url) {
@@ -98,11 +102,30 @@
     $("password").value = "";
     showConsent().catch(loadFailed);
   });
+  $("google").addEventListener("click", async function () {
+    var msg = $("login-msg");
+    msg.textContent = "";
+    busy(true);
+    var res;
+    try {
+      // Supabase Auth sends the browser to Google and back to this same page,
+      // authorization_id included; the session arrives in the URL fragment.
+      res = await sb.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: location.origin + location.pathname + location.search },
+      });
+    } catch (err) {
+      res = { error: err };
+    }
+    if (res.error) { busy(false); msg.textContent = "Could not start Google sign-in. Try again or use email."; }
+  });
   $("approve").addEventListener("click", function () { decide("approveAuthorization"); });
   $("deny").addEventListener("click", function () { decide("denyAuthorization"); });
   $("signout").addEventListener("click", function () {
     sb.auth.signOut({ scope: "local" }).then(showConsent).catch(loadFailed);
   });
 
-  showConsent().catch(loadFailed);
+  showConsent().then(function () {
+    if (failed && !$("login").hidden) $("login-msg").textContent = "Google sign-in did not finish: " + failed;
+  }).catch(loadFailed);
 })();
