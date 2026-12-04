@@ -127,12 +127,10 @@ Unit tests need nothing. Integration tests need the local stack and `server/.env
 ### Container
 
 ```bash
-docker buildx build --platform linux/arm64,linux/amd64 -t summarizer-mcp server/
+docker build -t summarizer-mcp server/
 ```
 
-Building for ARM64 on an x86 machine needs QEMU emulation in Docker (`docker run --privileged --rm tonistiigi/binfmt --install arm64`), or build on the ARM host itself.
-
-Both platforms were built on 4 Dec 2026. The ARM64 image was run under emulation on an x86 machine, read-only and as a non-root user, and answered tool calls against the local stack. It has not been run on real ARM hardware.
+The image targets linux/amd64, the platform Cloud Run runs. CI builds it and checks that it starts and serves `/health`.
 
 To run the image against the local stack, the container reaches Supabase at a different address than the browser does:
 
