@@ -11,8 +11,8 @@ body:
     attributes:
       label: Component
       options:
-        - Claude Code plugin (/yt-summary, /yt-queue, skill)
-        - Summary page
+        - Claude Code plugin (/yt-summary, /yt-queue, /yt-setup, /yt-migrate)
+        - Library page
         - MCP server
         - Database / migrations
         - Other

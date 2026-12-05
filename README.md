@@ -1,6 +1,6 @@
 # YouTube Summarizer — Claude Code plugin
 
-Paste a YouTube URL and get a TL;DR, timestamped highlights (linked to the moment in the video) and ranked key takeaways, built from the video's transcript.
+Paste a YouTube URL and get a bottom line, ranked key ideas and timestamped chapters (linked to the moment in the video), built from the video's transcript and kept in your Pod TLDR library.
 
 ## Install
 
@@ -17,34 +17,19 @@ Fetching transcripts needs one of these:
 - `youtube-transcript-api` importable by `python3`: `python3 -m pip install --user youtube-transcript-api`. Some systems block this install; use uv there.
 - `yt-dlp` on your PATH, as a fallback.
 
-## Use
+## Set up and use
 
-- `/yt-summary https://www.youtube.com/watch?v=VIDEO_ID`
-- Or just paste a YouTube link and ask "summarize this" — the `youtube-summary` skill triggers on its own.
+The queue and the summary library live on the Pod TLDR server (`https://mcp.podtldr.app/mcp`). Add it in claude.ai as a custom connector named exactly `Pod TLDR`, start a new Claude Code session, then run `/yt-setup`. It publishes your own library page and saves its link.
 
-Works with `watch?v=`, `youtu.be/`, `/shorts/`, `/live/`, `/embed/` links and bare video IDs. Videos without captions can't be summarized.
+- `/yt-summary <link>`, or paste a YouTube link and ask for a summary: summarizes the video and saves it to your library.
+- Paste links on the library page to queue them, then run `/yt-queue` in Claude Code (or let `/yt-setup` schedule it) to summarize the queue, up to 5 videos per run. Transcripts are fetched on your own computer.
+- `/yt-migrate` copies the summaries from an old summary page into the library.
 
-## Summary page
+Details are in the [plugin README](plugins/youtube-summarizer/README.md).
 
-The plugin can save every summary to a YouTube Summarizer page: a claude.ai artifact that keeps the history of summaries and has its own queue. The page source is in `summary-page/index.html` in this repository.
+## Server
 
-1. Ask Claude Code to publish `summary-page/index.html` as an artifact with the `db` and `user` capabilities.
-2. Put the page URL in `~/.config/youtube-summarizer/config.json`:
-
-   ```json
-   {"summary_page_url": "https://claude.ai/artifact/..."}
-   ```
-
-Then:
-
-- `/yt-summary <link>` also saves the summary to the page.
-- Paste links on the page to queue them. Run `/yt-queue` in Claude Code to summarize the queue, up to 5 videos per run.
-
-Without the config file, the plugin does not save anything and works as before.
-
-## Server (in progress)
-
-The queue and the library are moving out of the page and behind a remote MCP server. The server is in [`server/`](server/README.md) and its database in `supabase/`. The plugin and the page do not use it yet.
+The server is in [`server/`](server/README.md) and its database in `supabase/`. The plugin skills and the library page both use it through the Pod TLDR connector.
 
 ## Contributing
 

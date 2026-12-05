@@ -8,8 +8,8 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Re
 
 | Path | What it is |
 |---|---|
-| `plugins/youtube-summarizer/` | The Claude Code plugin: commands, the `youtube-summary` skill and the transcript script |
-| `summary-page/` | The optional summary page, published as a claude.ai artifact |
+| `plugins/youtube-summarizer/` | The Claude Code plugin: the `yt-summary`, `yt-queue`, `yt-setup` and `yt-migrate` skills, the transcript script and the library page (`page/index.html`) |
+| `summary-page/` | A link to the library page in the plugin, which `/yt-setup` publishes as a claude.ai artifact |
 | `server/` | The remote MCP server (Python, FastMCP). See [server/README.md](server/README.md) |
 | `supabase/` | The server's database: local stack config and migrations |
 
@@ -40,6 +40,8 @@ cd server
 uv run mypy                     # type check
 uv run pytest tests/unit        # unit tests, need nothing else
 uv run pytest tests/integration # need the local Supabase stack, see server/README.md
+cd ..
+uv run --no-project --with pytest pytest tests/plugin  # plugin script and page checks
 ```
 
 If you change `server/pyproject.toml`, run `uv lock` and commit `uv.lock`; CI fails when the lock file is out of date.
