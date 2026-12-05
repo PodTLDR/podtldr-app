@@ -347,7 +347,7 @@ async def test_claim_is_oldest_first_then_save_list_get_delete(new_user, vid):
     assert (await user.call("list_library"))["total"] == 1
 
     deleted = await user.call("delete_summary", item=item_id)
-    assert deleted == {"deleted": True, "item_id": item_id, "withdrawn": 0}
+    assert deleted == {"deleted": True, "item_id": item_id}
     assert (await user.call("delete_summary", item=item_id))["deleted"] is False
     assert (await user.call("list_library"))["total"] == 0
     with pytest.raises(ToolError, match="no summary"):
@@ -639,6 +639,35 @@ async def test_resolve_link(alice, vid):
     )
 
 
+async def test_items_other_users_added_stay_invisible(new_user, vid):
+    """A link another user added answers exactly as before they added it: no id, no stored data."""
+    owner, prober = await new_user("hide-owner"), await new_user("hide-prober")
+    public, private = vid(1), "private" + vid(2)[:4]
+
+    before = {v: await prober.call("resolve_link", link=v) for v in (public, private)}
+    for v in (public, private):
+        added = await owner.call("enqueue", link=v)
+        assert added["entry"]["item"]["item_id"]
+    await owner.call("save_summary", item=private, summary=SUMMARY)
+
+    for v in (public, private):
+        assert await prober.call("resolve_link", link=v) == before[v], v
+        assert before[v]["item"]["item_id"] is None
+        assert await prober.call("delete_summary", item=link(v)) == {
+            "deleted": False,
+            "item_id": None,
+        }
+        with pytest.raises(ToolError, match="no summary"):
+            await prober.call("get_summary", item=v)
+        with pytest.raises(ToolError, match="not in your queue"):
+            await prober.call("fail_job", item=v, error="probe")
+
+    # The owner still sees their own item, with its stored id and state.
+    mine = await owner.call("resolve_link", link=private)
+    assert mine["item"]["item_id"] and mine["library_state"] == "done"
+    assert (await owner.call("resolve_link", link=public))["library_state"] == "queued"
+
+
 async def test_bad_input_is_refused(alice, vid):
     for bad in (
         "https://example.com/video",
@@ -712,366 +741,105 @@ async def test_private_video_can_still_be_queued_and_saved(new_user, vid):
     ]
 
 
-# ------------------------------------------------------------------ shared summaries
+# ------------------------------------------------------------------ own runs only
 
 
-async def test_second_user_reuses_the_first_users_summary(new_user, vid):
-    first, second, third = (
-        await new_user("share1"),
-        await new_user("share2"),
-        await new_user("share3"),
-    )
+async def test_each_user_runs_their_own_summary(new_user, vid):
+    first, second = await new_user("own1"), await new_user("own2")
     v = vid(1)
 
     saved = await first.call("save_summary", item=link(v), summary=SUMMARY)
-    assert (
-        saved["shared"] is True
-        and saved["shared_default"] is True
-        and saved["entry"]["summary_source"] == "own"
-    )
+    assert set(saved) == {"entry", "truncated"} and saved["entry"]["state"] == "done"
 
-    # Nothing is queued for the second user: the summary is copied into their library.
-    assert (await second.call("resolve_link", link=v))[
-        "shared_summary_available"
-    ] is True
-    got = await second.call(
-        "enqueue", link=f"https://www.youtube.com/shorts/{v}", origin="page"
-    )
-    assert got["outcome"] == "reused"
-    assert (
-        got["entry"]["state"] == "done"
-        and got["entry"]["summary_source"] == "shared"
-        and got["entry"]["origin"] == "page"
-    )
-    assert (await second.call("list_queue"))["entries"] == []
-    assert (await second.call("claim_next"))["entry"] is None
-    assert (await second.call("get_summary", item=v))["summary"][
-        "bottomLine"
-    ] == SUMMARY["bottomLine"]
-    assert (await second.call("list_library"))["entries"][0][
-        "summary_source"
-    ] == "shared"
-    assert (await second.call("enqueue", link=v))["outcome"] == "already_done"
+    # The second user gets a run of their own, not the first user's summary.
+    got = await second.call("enqueue", link=f"https://www.youtube.com/shorts/{v}")
+    assert got["outcome"] == "queued" and got["entry"]["has_summary"] is False
+    assert got["entry"]["item"]["item_id"] == saved["entry"]["item"]["item_id"]
+    assert (await second.call("resolve_link", link=v))["library_state"] == "queued"
+    assert (await second.call("list_library"))["total"] == 0
+    with pytest.raises(ToolError, match="no summary"):
+        await second.call("get_summary", item=v)
+    claim = await second.call("claim_next")
+    assert set(claim) == {"entry"} and claim["entry"]["item"]["platform_id"] == v
 
-    # The copy is the second user's own row. Deleting or replacing it touches nobody else.
     mine = {**SUMMARY, "bottomLine": "The second user's own take."}
-    replaced = await second.call("save_summary", item=v, summary=mine)
-    # Their run is kept as another version, but it is not the one handed out.
-    assert (
-        replaced["shared"] is True
-        and replaced["shared_default"] is False
-        and replaced["entry"]["summary_source"] == "own"
-    )
+    await second.call("save_summary", item=v, summary=mine)
     assert (await first.call("get_summary", item=v))["summary"][
         "bottomLine"
     ] == SUMMARY["bottomLine"]
-    # A later version never becomes the default by itself; the third user gets the first one.
-    assert (await third.call("enqueue", link=v))["outcome"] == "reused"
-    assert (await third.call("get_summary", item=v))["summary"][
+    assert (await second.call("get_summary", item=v))["summary"]["bottomLine"] == mine[
         "bottomLine"
-    ] == SUMMARY["bottomLine"]
-    assert (await second.call("delete_summary", item=v))["deleted"] is True
-    assert (await third.call("get_summary", item=v))["summary"][
-        "bottomLine"
-    ] == SUMMARY["bottomLine"]
+    ]
 
-    # Saving the same text again changes nothing.
-    assert (await first.call("save_summary", item=v, summary=SUMMARY))[
-        "shared_default"
-    ] is True
-    # The default's contributor cannot rewrite what others rely on: new text is kept as their
-    # version, but it stops being the default and the oldest other version takes its place.
-    better = {**SUMMARY, "bottomLine": "A corrected bottom line."}
-    rewritten = await first.call("save_summary", item=v, summary=better)
-    assert rewritten["shared"] is True and rewritten["shared_default"] is False
-    fourth = await new_user("share4")
-    assert (await fourth.call("enqueue", link=v))["outcome"] == "reused"
-    assert (await fourth.call("get_summary", item=v))["summary"][
-        "bottomLine"
-    ] == "The second user's own take."
+    # A third user who adds the item after both runs still starts from nothing.
+    third = await new_user("own3")
+    assert (await third.call("enqueue", link=v))["outcome"] == "queued"
 
 
-async def test_waiting_entries_are_completed_at_claim_time(new_user, vid):
-    first, second = await new_user("claim-share1"), await new_user("claim-share2")
-    ready, fresh = vid(1), vid(2)
-
-    # The second user queued both before anyone had summarized either.
-    assert (await second.call("enqueue", link=ready))["outcome"] == "queued"
-    assert (await second.call("enqueue", link=fresh))["outcome"] == "queued"
-    await first.call("save_summary", item=ready, summary=SUMMARY)
-
-    claim = await second.call("claim_next")
-    assert [e["item"]["platform_id"] for e in claim["reused"]] == [ready]
-    assert (
-        claim["reused"][0]["state"] == "done"
-        and claim["reused"][0]["summary_source"] == "shared"
-    )
-    assert (
-        claim["entry"]["item"]["platform_id"] == fresh
-        and claim["entry"]["state"] == "processing"
-    )
-    assert (await second.call("get_summary", item=ready))["summary"][
-        "bottomLine"
-    ] == SUMMARY["bottomLine"]
-
-    # A failed entry is completed by the retry too, once someone else has summarized the item.
-    await second.call("fail_job", item=fresh, error="no captions")
-    await first.call("save_summary", item=fresh, summary=SUMMARY)
-    retry = await second.call("enqueue", link=fresh)
-    assert (
-        retry["outcome"] == "reused"
-        and retry["entry"]["state"] == "done"
-        and retry["entry"]["error"] is None
-    )
-
-
-async def test_asking_for_a_run_of_your_own_skips_reuse(new_user, vid):
-    first, second = await new_user("own1"), await new_user("own2")
-    v = vid(1)
-    await first.call("save_summary", item=v, summary=SUMMARY)
-
-    got = await second.call("enqueue", link=v, resummarize=True)
-    assert got["outcome"] == "queued" and got["entry"]["has_summary"] is False
-    claim = await second.call("claim_next")
-    assert claim["reused"] == [] and claim["entry"]["item"]["platform_id"] == v
-    # Repeating enqueue without the flag does not quietly swap in the shared copy mid-run.
-    assert (await second.call("enqueue", link=v))["outcome"] == "already_processing"
-    # The opt-out covers that one request: a plain retry after a failure reuses again.
-    await second.call("fail_job", item=v, error="no captions")
-    assert (await second.call("enqueue", link=v))["outcome"] == "reused"
-
-
-async def test_unshared_and_private_summaries_are_not_reused(new_user, vid, settings):
-    first, second = await new_user("keep1"), await new_user("keep2")
-    kept, private = vid(1), "private" + vid(2)[:4]
-
-    # share: false keeps the summary in the first user's library only.
-    saved = await first.call("save_summary", item=kept, summary=SUMMARY, share=False)
-    assert saved["shared"] is False
-    assert (await second.call("resolve_link", link=kept))[
-        "shared_summary_available"
-    ] is False
-    assert (await second.call("enqueue", link=kept))["outcome"] == "queued"
-
-    # An item the server could not confirm as public is never shared, whatever the flag says.
-    saved = await first.call("save_summary", item=private, summary=SUMMARY)
-    assert saved["shared"] is False
-    assert (await second.call("enqueue", link=private))["outcome"] == "queued"
-
-    # The shared table is closed to signed-in users, by read, write and function call.
+async def test_no_shared_summary_store_is_left(alice, vid):
+    """The shared-summary table, its columns and its functions are gone, so nothing can hand one user's text to another."""
+    saved = await alice.call("save_summary", item=vid(1), summary=SUMMARY)
     item_id = saved["entry"]["item"]["item_id"]
-    async with second.rest() as rest:
-        assert (await rest.get("/item_summaries")).status_code in (401, 403)
-        r = await rest.post(
-            "/item_summaries",
-            json={"item_id": item_id, "summary": {"bottomLine": "forged"}},
-        )
-        assert r.status_code in (401, 403)
-        r = await rest.post(
-            "/rpc/share_summary",
-            json={
-                "p_item_id": item_id,
-                "p_summary": {"bottomLine": "forged"},
-                "p_user": second.user_id,
-            },
-        )
-        assert r.status_code in (401, 403, 404)
-    assert (await (await new_user("keep3")).call("enqueue", link=private))[
-        "outcome"
-    ] == "queued"
+    async with alice.rest() as rest:
+        assert (await rest.get("/item_summaries")).status_code == 404
+        # Full argument sets: PostgREST answers 404 for a function only when no
+        # function of that name takes these arguments. A leftover would answer 401/403.
+        for fn, args in (
+            (
+                "share_summary",
+                {
+                    "p_item_id": item_id,
+                    "p_language": "en",
+                    "p_summary": {},
+                    "p_user": alice.user_id,
+                },
+            ),
+            ("withdraw_summary", {"p_item_id": item_id, "p_user": alice.user_id}),
+            ("set_default_summary", {"p_id": item_id}),
+        ):
+            assert (await rest.post(f"/rpc/{fn}", json=args)).status_code == 404, fn
+        for column in ("summary_source", "reuse_shared"):
+            r = await rest.get("/library_entries", params={"select": column})
+            assert r.status_code == 400, column
 
 
-async def test_shared_summaries_are_kept_per_language(new_user, vid):
-    english, chinese, reader = (
-        await new_user("lang-en"),
-        await new_user("lang-zh"),
-        await new_user("lang-reader"),
-    )
-    v = vid(1)
-    zh = {**SUMMARY, "bottomLine": "中文的结论。"}
-
-    assert (await chinese.call("update_settings", summary_language="zh-Hans"))[
-        "summary_language"
-    ] == "zh-Hans"
-    saved = await chinese.call("save_summary", item=v, summary=zh)
-    # The setting fills in the summary's language, and the first Chinese version is the Chinese default.
-    assert saved["shared_default"] is True
-    assert (await chinese.call("get_summary", item=v))["summary"][
-        "summaryLanguage"
-    ] == "zh-Hans"
-
-    # An English reader is not handed the Chinese summary: the item is queued for their own run.
-    assert (await english.call("resolve_link", link=v))[
-        "shared_summary_available"
-    ] is False
-    assert (await english.call("enqueue", link=v))["outcome"] == "queued"
-    saved = await english.call("save_summary", item=v, summary=SUMMARY)
-    # It is the first English version, so it is the English default, beside the Chinese one.
-    assert saved["shared_default"] is True and saved["entry"]["summary_source"] == "own"
-
-    # Each later reader gets the default in their own language. zh-TW shares the zh default.
-    assert (await reader.call("enqueue", link=v))["outcome"] == "reused"
-    assert (await reader.call("get_summary", item=v))["summary"][
-        "bottomLine"
-    ] == SUMMARY["bottomLine"]
-    await reader.call("delete_summary", item=v)
-    await reader.call("update_settings", summary_language="zh-TW")
-    assert (await reader.call("enqueue", link=v))["outcome"] == "reused"
-    assert (await reader.call("get_summary", item=v))["summary"][
-        "bottomLine"
-    ] == "中文的结论。"
-
-    # A per-save language overrides the setting.
-    other = vid(2)
-    saved = await english.call(
-        "save_summary", item=other, summary={**SUMMARY, "summaryLanguage": "fr"}
-    )
-    assert saved["shared_default"] is True
-    assert (await reader.call("resolve_link", link=other))[
-        "shared_summary_available"
-    ] is False
-
-
-async def test_settings_hold_the_sharing_defaults(new_user, vid):
-    keeper, taker = await new_user("set-keeper"), await new_user("set-taker")
-    assert await keeper.call("get_settings") == {
+async def test_settings_and_summary_language(new_user, vid):
+    user = await new_user("settings")
+    assert await user.call("get_settings") == {
         "summary_language": "en",
-        "share_summaries": True,
-        "use_shared_summaries": True,
         "page_url": None,
     }
 
     # Only the fields passed change.
-    changed = await keeper.call(
-        "update_settings",
-        share_summaries=False,
-        page_url="https://claude.ai/artifact/example",
+    changed = await user.call(
+        "update_settings", page_url="https://claude.ai/artifact/example"
     )
     assert changed == {
         "summary_language": "en",
-        "share_summaries": False,
-        "use_shared_summaries": True,
         "page_url": "https://claude.ai/artifact/example",
     }
-    assert (await keeper.call("update_settings", page_url=""))["page_url"] is None
-    assert (await keeper.call("get_settings"))["share_summaries"] is False
-    assert (await taker.call("get_settings"))["share_summaries"] is True
+    assert (await user.call("update_settings", summary_language="zh-Hans")) == {
+        "summary_language": "zh-Hans",
+        "page_url": "https://claude.ai/artifact/example",
+    }
+    assert (await user.call("update_settings", page_url=""))["page_url"] is None
     with pytest.raises(ToolError):
-        await keeper.call("update_settings", summary_language="not a language")
+        await user.call("update_settings", summary_language="not a language")
     with pytest.raises(ToolError):
-        await keeper.call("update_settings", page_url="http://not-https.example")
+        await user.call("update_settings", page_url="http://not-https.example")
+    # Removed settings are refused, not silently ignored.
+    with pytest.raises(ToolError):
+        await user.call("update_settings", share_summaries=True)
 
-    # share_summaries off: saves stay private unless the call says share: true.
-    private, public = vid(1), vid(2)
-    assert (await keeper.call("save_summary", item=private, summary=SUMMARY))[
-        "shared"
-    ] is False
-    assert (await taker.call("enqueue", link=private))["outcome"] == "queued"
-    assert (
-        await keeper.call("save_summary", item=public, summary=SUMMARY, share=True)
-    )["shared_default"] is True
-
-    # use_shared_summaries off: nothing is reused, at enqueue or at claim time.
-    await taker.call("update_settings", use_shared_summaries=False)
-    assert (await taker.call("resolve_link", link=public))[
-        "shared_summary_available"
-    ] is False
-    assert (await taker.call("enqueue", link=public))["outcome"] == "queued"
-    claim = await taker.call("claim_next")
-    assert claim["reused"] == [] and claim["entry"] is not None
-    await taker.call("update_settings", use_shared_summaries=True)
-    assert (await taker.call("resolve_link", link=public))[
-        "shared_summary_available"
-    ] is True
-
-
-async def test_withdrawing_a_shared_version_and_the_audit(new_user, vid, settings):
-    first, second, reader = (
-        await new_user("wd1"),
-        await new_user("wd2"),
-        await new_user("wd-reader"),
+    # The setting fills in a summary's language; a per-save language overrides it.
+    by_setting, by_save = vid(1), vid(2)
+    await user.call("save_summary", item=by_setting, summary=SUMMARY)
+    assert (await user.call("get_summary", item=by_setting))["summary"][
+        "summaryLanguage"
+    ] == "zh-Hans"
+    await user.call(
+        "save_summary", item=by_save, summary={**SUMMARY, "summaryLanguage": "fr"}
     )
-    v = vid(1)
-    second_text = {**SUMMARY, "bottomLine": "The second version."}
-    await first.call("save_summary", item=v, summary=SUMMARY)
-    item_id = (
-        await second.call("save_summary", item=v, summary=second_text, share=True)
-    )["entry"]["item"]["item_id"]
-
-    # Deleting without the flag leaves the shared version in place.
-    assert await first.call("delete_summary", item=v) == {
-        "deleted": True,
-        "item_id": item_id,
-        "withdrawn": 0,
-    }
-    assert (await reader.call("resolve_link", link=v))[
-        "shared_summary_available"
-    ] is True
-
-    # The audit, done with the server's key, makes the second version the default.
-    service = {
-        "apikey": settings.supabase_secret_key,
-        "Authorization": f"Bearer {settings.supabase_secret_key}",
-    }
-    async with httpx.AsyncClient(
-        base_url=f"{settings.supabase_url}/rest/v1", headers=service, timeout=10
-    ) as admin:
-        versions = (
-            await admin.get(
-                "/item_summaries",
-                params={
-                    "item_id": f"eq.{item_id}",
-                    "select": "id,is_default,contributed_by",
-                },
-            )
-        ).json()
-        assert sorted(x["is_default"] for x in versions) == [False, True]
-        pick = next(x["id"] for x in versions if x["contributed_by"] == second.user_id)
-        assert (
-            await admin.post("/rpc/set_default_summary", json={"p_id": pick})
-        ).status_code == 200
-        versions = (
-            await admin.get(
-                "/item_summaries",
-                params={"item_id": f"eq.{item_id}", "select": "id,is_default"},
-            )
-        ).json()
-        assert [x["id"] for x in versions if x["is_default"]] == [pick]
-    assert (await reader.call("enqueue", link=v))["outcome"] == "reused"
-    assert (await reader.call("get_summary", item=v))["summary"][
-        "bottomLine"
-    ] == "The second version."
-
-    # Withdrawing the default promotes the oldest version that is left. The reader keeps their copy.
-    gone = await second.call("delete_summary", item=v, withdraw_shared=True)
-    assert gone["deleted"] is True and gone["withdrawn"] == 1
-    assert (await reader.call("get_summary", item=v))["summary"][
-        "bottomLine"
-    ] == "The second version."
-    late = await new_user("wd-late")
-    assert (await late.call("enqueue", link=v))["outcome"] == "reused"
-    assert (await late.call("get_summary", item=v))["summary"]["bottomLine"] == SUMMARY[
-        "bottomLine"
-    ]
-
-    # Withdrawing the last version leaves nothing to reuse. It works without a library entry too.
-    assert await first.call("delete_summary", item=v, withdraw_shared=True) == {
-        "deleted": False,
-        "item_id": item_id,
-        "withdrawn": 1,
-    }
-    assert (await (await new_user("wd-last")).call("enqueue", link=v))[
-        "outcome"
-    ] == "queued"
-
-    # Signed-in users cannot run the audit or withdraw for someone else.
-    async with reader.rest() as rest:
-        assert (
-            await rest.post("/rpc/set_default_summary", json={"p_id": pick})
-        ).status_code in (401, 403, 404)
-        assert (
-            await rest.post(
-                "/rpc/withdraw_summary",
-                json={"p_item_id": item_id, "p_user": first.user_id},
-            )
-        ).status_code in (401, 403, 404)
+    assert (await user.call("get_summary", item=by_save))["summary"][
+        "summaryLanguage"
+    ] == "fr"

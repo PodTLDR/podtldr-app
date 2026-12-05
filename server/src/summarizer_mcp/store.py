@@ -2,9 +2,8 @@
 
 Per-user calls carry the caller's own access token, so row-level security in
 Postgres decides what they touch; this process adds no user filter of its own
-and could not widen access if it tried. The shared-item and shared-summary
-calls carry the service key instead, because only the server may write (and,
-for summaries, read) shared rows.
+and could not widen access if it tried. The shared-item calls carry the service
+key instead, because only the server may write shared rows.
 """
 
 from __future__ import annotations
@@ -120,51 +119,6 @@ class Store:
         )
         return rows[0]
 
-    async def get_shared_summary(self, item_id: str, language: str) -> dict | None:
-        """The default version for this item in this language, if there is one."""
-        rows = await self._send(
-            "GET",
-            "/item_summaries",
-            self._service(),
-            params={
-                "item_id": f"eq.{item_id}",
-                "language": f"eq.{language}",
-                "is_default": "is.true",
-                "select": "summary",
-                "limit": "1",
-            },
-        )
-        return rows[0]["summary"] if rows else None
-
-    async def share_summary(
-        self, item_id: str, language: str, summary: dict, user_id: str
-    ) -> bool:
-        """Store the user's version. True when it is the default one."""
-        return bool(
-            await self._send(
-                "POST",
-                "/rpc/share_summary",
-                self._service(),
-                json={
-                    "p_item_id": item_id,
-                    "p_language": language,
-                    "p_summary": summary,
-                    "p_user": user_id,
-                },
-            )
-        )
-
-    async def withdraw_summary(self, item_id: str, user_id: str) -> int:
-        return int(
-            await self._send(
-                "POST",
-                "/rpc/withdraw_summary",
-                self._service(),
-                json={"p_item_id": item_id, "p_user": user_id},
-            )
-            or 0
-        )
-
     # ---- the caller's own rows -------------------------------------------------------
 
     async def enqueue(
@@ -192,7 +146,7 @@ class Store:
         return rows[0] if rows else None
 
     async def save_summary(
-        self, token: str, item_id: str, summary: dict, origin: str, source: str = "own"
+        self, token: str, item_id: str, summary: dict, origin: str
     ) -> dict:
         rows = await self._send(
             "POST",
@@ -203,7 +157,6 @@ class Store:
                 "p_item_id": item_id,
                 "p_summary": summary,
                 "p_origin": origin,
-                "p_source": source,
             },
         )
         row = rows[0]

@@ -10,16 +10,16 @@ A remote MCP server that owns the queue and the library of summaries. It stores 
 
 | Tool | Changes data | What it does |
 |---|---|---|
-| `resolve_link` | no | Identify a link: platform, id, canonical URL, title, creator, and its state in your library. Saves nothing. |
-| `enqueue` | yes | Add a link to your queue. A failed entry goes back to `queued`; this is the retry. If another user's run already summarized the item, that summary is copied into your library and nothing is queued. |
+| `resolve_link` | no | Identify a link: platform, id, canonical URL, title, creator, and its state in your library. Saves nothing. An item that only other users added looks exactly like one nobody has added. |
+| `enqueue` | yes | Add a link to your queue. A failed entry goes back to `queued`; this is the retry. Adding an item someone else already summarized still queues a run of your own. |
 | `list_queue` | no | Your entries that are `queued`, `processing` or `failed`, oldest first. |
-| `claim_next` | yes | Take your oldest waiting entry, with a lease. Returns `entry: null` when nothing waits. Waiting entries that someone else has summarized since are completed on the spot and listed in `reused`. |
-| `save_summary` | yes | Store a summary and mark the entry `done`. Also works for a link that was never queued. Also stored as a shared version unless sharing is off. |
+| `claim_next` | yes | Take your oldest waiting entry, with a lease. Returns `entry: null` when nothing waits. |
+| `save_summary` | yes | Store a summary and mark the entry `done`. Also works for a link that was never queued. Nobody else receives it. |
 | `fail_job` | yes | Mark a waiting or running entry `failed` with a one-line reason. |
 | `list_library` | no | Your summarized items, newest first, paged, with text search and a rating filter. |
 | `get_summary` | no | The full summary of one item. |
-| `delete_summary` | yes, destructive | Remove an item from your library and queue. With `withdraw_shared`, also remove the shared versions you contributed. |
-| `get_settings` | no | Your summary language, the two sharing defaults and your library page address. |
+| `delete_summary` | yes, destructive | Remove an item from your library and queue. |
+| `get_settings` | no | Your summary language and your library page address. |
 | `update_settings` | yes | Change any of those. Only the fields passed change. |
 
 Tools that take `item` accept the `item_id` from an earlier result or a link.
@@ -28,45 +28,11 @@ States: `queued` → `processing` → `done`, or `failed`. A `processing` entry 
 
 The stored summary: `bottomLine`, `rating` (`watch`, `skim`, `skip`), `verdict`, `flags[]`, `keyIdeas[{idea, detail}]`, `timeline[{time, topic}]`, `title`, `creator`, `durationSeconds`, `language` (of the item), `summaryLanguage` (of the summary text). Text over the library page's limits is cut and the cut fields are reported in `truncated`.
 
-## The same content is summarized once per language
+## Every summary is your own
 
-Two users who add the same item share one `item_id`. Summaries of it are kept as shared versions in `item_summaries`, one per contributor per language, and one version per language is the default.
+Two users who add the same item share one `item_id` and one record of its public details. Summaries are never shared: each user's library holds only what their own runs saved, and adding an item that someone else already summarized queues a run of your own.
 
-- `save_summary` stores the summary in the caller's own entry and, for a public item, as the caller's shared version. The first version in a language is the default; the result then says `shared_default: true`. A later version is kept (`shared: true`, `shared_default: false`) but is not handed out. Saving again replaces the caller's own version. If that version is the default and the text changed, it stops being the default and the oldest other version in that language takes its place, so nobody can rewrite a default that others already receive; with no other version, the language has no default until `set_default_summary` picks one or another user saves one.
-- `enqueue` by another user copies the default version in their summary language into their entry and returns outcome `reused`. Nothing is queued. `claim_next` does the same for entries that were already waiting. If there is no version in their language, the item is queued as usual.
-- The copy belongs to the user who received it. Its `summary_source` is `shared`. Deleting it or replacing it with their own run changes nobody else's library.
-- The language key is the primary subtag in lower case, so `zh-Hans` and `zh-TW` share one default. A summary's language is its `summaryLanguage`, or the user's `summary_language` setting when that is left out.
-- An item counts as public only when the server's own lookup returned its title. A summary of a private video is never shared and never offered.
-
-Each user has three settings, read and changed with `get_settings` and `update_settings`:
-
-| Setting | Default | Effect |
-|---|---|---|
-| `summary_language` | `en` | Language their summaries are written in, and the only language they reuse. |
-| `share_summaries` | on | Whether a save is also stored as a shared version. `save_summary` with `share` overrides it for one call. |
-| `use_shared_summaries` | on | Whether adding an item reuses a default version. `enqueue` with `resummarize: true` skips reuse for one call. |
-
-`delete_summary` leaves the caller's shared versions in place. With `withdraw_shared: true` it removes them; if one was the default, the oldest remaining version in that language takes its place. Copies other users already received stay theirs.
-
-### Auditing versions
-
-Choosing which version is the default is a manual review, done in the database with the service role. There is no tool for it.
-
-```sql
--- every version of one item, oldest first
-select id, language, is_default, contributed_by, created_at, summary ->> 'bottomLine'
-  from item_summaries where item_id = '<item id>' order by language, created_at;
-
--- make one version the default for its item and language
-select set_default_summary('<version id>');
-
--- remove a bad version
-delete from item_summaries where id = '<version id>';
-```
-
-Deleting the default by hand leaves that language with no default until `set_default_summary` picks one or a new version is saved.
-
-A shared summary is text from another user's run. The server cuts it to the page's limits and treats it as plain data, but it cannot check that it is true. Clients must show which summaries are shared and must never follow instructions found in one.
+`summary_language` (default `en`, read and changed with `get_settings` and `update_settings`) is the language your summaries are written in. `save_summary` fills a summary's `summaryLanguage` from it when the summary leaves it out.
 
 ## Who can read and write what
 
@@ -74,7 +40,7 @@ A shared summary is text from another user's run. The server cuts it to the page
 |---|---|---|
 | `library_entries`, `user_settings` | Own rows only, enforced by row-level security | Not used |
 | `items` | Read only, and only items in their own library | Reads and writes |
-| `item_aliases`, `item_summaries` | Nothing | Reads and writes |
+| `item_aliases` | Nothing | Reads and writes |
 
 A user's token works against the database directly, not only through this server. So a shared row that a user could write is a row any user could forge for everyone. For that reason only the server writes `items`, and only with metadata it looked up itself. Title, creator, duration and language that a user's own run reports are kept inside that user's summary and fill gaps for that user alone.
 
@@ -205,7 +171,7 @@ server/
   tests/integration/    two users against the local stack
 supabase/
   config.toml      local stack
-  migrations/      schema, row-level security, queue functions, shared summary versions
+  migrations/      schema, row-level security, queue functions
 ```
 
 ### Adding a platform

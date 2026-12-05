@@ -136,12 +136,6 @@ def language_tag(value: Any) -> str | None:
     )
 
 
-def language_key(tag: Any) -> str | None:
-    """What shared summaries are keyed by: the primary subtag in lower case. "zh-Hans" -> "zh"."""
-    tag = language_tag(tag)
-    return tag.split("-", 1)[0].lower() if tag else None
-
-
 def _text(value: Any, limit: int, cut: list[str], name: str) -> str:
     """Trim, drop control characters, cap. Anything that is not text becomes empty."""
     if not isinstance(value, str):
@@ -236,7 +230,7 @@ def one_line(text: str, limit: int) -> str:
 
 class ItemOut(BaseModel):
     item_id: str | None = Field(
-        description="Server id of the item. Null if the server has not stored it yet."
+        description="Server id of the item. Null if the item is not in your library or queue yet."
     )
     platform: str
     platform_id: str
@@ -255,11 +249,6 @@ class EntryOut(BaseModel):
     error: str | None = Field(None, description="One-line reason when state is failed.")
     attempts: int = Field(description="How many times the entry has been claimed.")
     has_summary: bool
-    summary_source: Literal["own", "shared"] | None = Field(
-        None,
-        description="own: written by one of your runs. shared: a copy of "
-        "the summary another user's run saved for the same item.",
-    )
     requested_at: str | None = None
     claimed_at: str | None = None
     lease_expires_at: str | None = None
@@ -301,25 +290,16 @@ class ResolveResult(BaseModel):
     library_state: State | None = Field(
         description="State of this item in your own library, or null if it is not there."
     )
-    shared_summary_available: bool = Field(
-        False,
-        description="True when another user's run already summarized this item in "
-        "your summary language and you use shared summaries; enqueue will copy it "
-        "instead of queueing.",
-    )
 
 
 class EnqueueResult(BaseModel):
     outcome: Literal[
         "queued",
         "requeued",
-        "reused",
         "already_queued",
         "already_processing",
         "already_done",
-    ] = Field(
-        description="reused: the item was already summarized by another user's run; a copy is now in your library and nothing was queued."
-    )
+    ]
     entry: EntryOut
 
 
@@ -332,26 +312,12 @@ class ClaimResult(BaseModel):
     entry: EntryOut | None = Field(
         description="The claimed entry, or null when nothing is waiting."
     )
-    reused: list[EntryOut] = Field(
-        default_factory=list,
-        description="Waiting entries that were completed just now from a summary "
-        "another user's run had saved. They need no work.",
-    )
 
 
 class SaveResult(BaseModel):
     entry: EntryOut
     truncated: list[str] = Field(
         description="Fields that were longer than the limit and were cut."
-    )
-    shared: bool = Field(
-        False,
-        description="True when this summary was also stored as a shared version of the item.",
-    )
-    shared_default: bool = Field(
-        False,
-        description="True when your version is the one other users receive. The first version "
-        "in a language is; later ones are kept and only handed out after a review picks them.",
     )
 
 
@@ -365,7 +331,6 @@ class LibraryRow(BaseModel):
     origin: str
     rating: Rating | None = None
     bottom_line: str = ""
-    summary_source: Literal["own", "shared"] | None = None
     summarized_at: str | None = None
 
 
@@ -384,21 +349,11 @@ class SummaryResult(BaseModel):
 
 class DeleteResult(BaseModel):
     deleted: bool = Field(description="False if the item was not in your library.")
-    item_id: str | None
-    withdrawn: int = Field(
-        0,
-        description="How many shared versions you had contributed for this item were removed.",
+    item_id: str | None = Field(
+        description="Id of the deleted item. Null when nothing was deleted."
     )
 
 
 class SettingsOut(BaseModel):
-    summary_language: str = Field(
-        description="Language your summaries are written in. Shared summaries are only reused in this language."
-    )
-    share_summaries: bool = Field(
-        description="Whether summaries you save are shared with other users by default."
-    )
-    use_shared_summaries: bool = Field(
-        description="Whether adding an item reuses a summary another user's run already saved."
-    )
+    summary_language: str = Field(description="Language your summaries are written in.")
     page_url: str | None = Field(description="Address of your library page, if set.")

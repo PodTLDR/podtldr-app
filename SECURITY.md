@@ -16,13 +16,12 @@ In scope:
 
 - `server/`: authentication, the consent page, Host checks, and anything that lets one user read or change another user's queue, library or settings.
 - `supabase/migrations/`: row-level security and the database functions. A signed-in user's token reaches the database directly, so a policy gap is a vulnerability even when the server never calls the affected table.
-- Shared summaries: any way to plant or change a default summary that other users receive.
 - `plugins/youtube-summarizer/`: anything that makes the plugin run commands or write files it should not.
 
 Out of scope:
 
 - Reports that need a leaked Supabase secret key or a compromised Google Cloud project.
-- Summary text that is wrong or misleading. Shared summaries are other users' output and are labelled as such; see `server/README.md`.
+- Summary text that is wrong or misleading.
 - Missing hardening headers on pages that hold no data.
 
 ## Secrets

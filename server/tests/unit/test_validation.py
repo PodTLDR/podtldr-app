@@ -218,9 +218,7 @@ def test_origin_pattern(value, ok):
     assert bool(ORIGIN.match(value)) is ok
 
 
-def test_summary_language_is_kept_and_keyed_by_primary_subtag():
-    from summarizer_mcp.models import language_key
-
+def test_summary_language_is_kept():
     s, _ = norm({**GOOD, "summaryLanguage": "zh-Hans"})
     assert s["summaryLanguage"] == "zh-Hans" and s["language"] == "en"
     # A bad tag is refused on the way in, and read as absent in a stored row.
@@ -232,7 +230,3 @@ def test_summary_language_is_kept_and_keyed_by_primary_subtag():
         ]
         is None
     )
-    assert [
-        language_key(t)
-        for t in ("en", "EN-us", "zh-Hans", "zh-TW", "", None, "x", "<b>")
-    ] == ["en", "en", "zh", "zh", None, None, None, None]
