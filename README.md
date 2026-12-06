@@ -22,7 +22,7 @@ Run `/library-setup` in Claude Code. It checks that Pod TLDR is connected, publi
 Upgrading from 0.3: the plugin was `youtube-summarizer` in the `youtube-tools` marketplace. Uninstall it, remove that marketplace, and install `pod-tldr` as above. The plugin README has the commands.
 
 - `/summarize <link>`, or paste a YouTube link and ask for a summary: summarizes the video and saves it to your library.
-- Paste links on the library page to queue them, then run `/run-queue` in Claude Code (or let `/library-setup` schedule it) to summarize the queue, up to 5 videos per run. Transcripts are fetched on your own computer.
+- Paste links on the library page to queue them, then run `/run-queue` in Claude Code (or let `/library-setup` turn on the queue watcher, which runs it for you when links are waiting) to summarize the queue, up to 5 videos per run. Transcripts are fetched on your own computer.
 
 Details are in the [plugin README](plugins/pod-tldr/README.md).
 

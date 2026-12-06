@@ -204,7 +204,7 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     <details class="menu" id="menu">
       <summary class="btn ghost" aria-label="Settings">Settings</summary>
       <div class="menu-pop">
-        <p class="menu-note">Links you add wait in the queue until <code>/run-queue</code> runs in Claude Code on your computer. It reads each transcript there and saves the summary here.</p>
+        <p class="menu-note">Links you add wait in the queue until <code>/run-queue</code> runs in Claude Code on your computer. It reads each transcript there and saves the summary here. Turn on the queue watcher in <code>/library-setup</code> to have it run by itself, or press Summarize now while this page is open beside Claude Code.</p>
         <button class="btn small" type="button" id="copy-cmd">Copy /run-queue</button>
         <button class="linkish" type="button" id="open-paste">Paste a transcript instead</button>
       </div>
@@ -244,8 +244,9 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     </form>
 
     <section class="sec" id="queue-sec" hidden aria-label="In progress">
-      <div class="sec-head"><h2 id="queue-h">In progress</h2></div>
-      <p class="count" id="queue-hint" style="font-family:var(--font-body)" hidden>Waiting links are summarized the next time <code>/run-queue</code> runs in Claude Code on your computer.</p>
+      <div class="sec-head"><h2 id="queue-h">In progress</h2>
+        <button class="btn small primary" type="button" id="run-now" hidden title="Ask the Claude Code session beside this page to summarize the waiting links">Summarize now</button></div>
+      <p class="count" id="queue-hint" style="font-family:var(--font-body)" hidden>Waiting links are summarized the next time <code>/run-queue</code> runs in Claude Code on your computer: by itself if you turned on the queue watcher in <code>/library-setup</code>, or now with Summarize now when this page is open beside Claude Code.</p>
       <div id="queue" style="display:flex;flex-direction:column;gap:8px"></div>
     </section>
 
@@ -292,6 +293,10 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     loaded: false, queueLoaded: false, conn: null, stale: false, selected: null, busy: false,
     hiddenIds: {}, knownIds: null, filter: { q: "", chan: "", rating: "" } };
   var mcp = null, sample = null, sampleChecked = false, ctl = null, watching = false;
+  // room: only for "Summarize now", which hands a run_queue request to the viewer's own Claude
+  // beside this page. canSend is the platform's last answer to canSendToClaudeSession().
+  var room = null, canSend = "off";
+  var SENDABLE = { available: true, available_if_summoned: true };
 
   var $ = function (id) { return document.getElementById(id); };
   var linkEl = $("link"), titleEl = $("title"), transcriptEl = $("transcript"), statusEl = $("status");
@@ -634,7 +639,7 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     mcp.watchTool(SERVER, "list_queue", { limit: 50 }, function (ev) {
       if (ev.type === "error") { onError(ev.error, "queue"); return; }
       setQueue(payloadOf(ev.result) || {});
-      renderQueue(); renderDup(); renderConn();
+      renderQueue(); renderDup(); renderConn(); checkSend();
     }, { refetchInterval: QUEUE_POLL_MS });
   }
 
@@ -811,6 +816,48 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
 
   function renderAll() { renderConn(); renderLibrary(); renderQueue(); renderDup(); route(); }
 
+  /* ---------- Summarize now: ask the Claude beside this page to run the queue ---------- */
+
+  // Waiting means what /run-queue would take: queued, or a run that stalled.
+  function waitingCount() {
+    return visibleQueue().filter(function (q) { return q.status === "queued" || (q.status === "processing" && q.stalled); }).length;
+  }
+
+  // "available_if_opened" is left out on purpose: it would open a claude.ai chat, which has no
+  // shell to fetch transcripts with. run-queue checks for one too, and claims nothing without it.
+  async function checkSend() {
+    var next = "off";
+    if (room && typeof room.canSendToClaudeSession === "function") {
+      try { next = await room.canSendToClaudeSession(); } catch (e) { next = "off"; }
+    }
+    canSend = typeof next === "string" ? next : "off";
+    renderRunNow();
+  }
+
+  function renderRunNow() {
+    $("run-now").hidden = !(SENDABLE[canSend] && waitingCount() > 0);
+  }
+
+  // Must stay synchronous up to sendToClaudeSession: the platform proves the click from the call itself.
+  function runNow() {
+    var n = waitingCount(), sent;
+    if (!room || !n) return;
+    try {
+      sent = room.sendToClaudeSession(
+        { label: "Run my Pod TLDR queue", request: "run_queue", queued: n },
+        { deliver: "send", attachPresence: false });
+    } catch (e) { sent = Promise.reject(e); }
+    Promise.resolve(sent).then(function (to) {
+      toast(to && to.to === "pane" ? "Sent to Claude. Check the conversation beside this page." :
+        "Sent to Claude. Check your Claude Code session.", null, null, 6000);
+    }, function (e) {
+      var code = e && e.code;
+      if (code === "rate_limited") toast("Sent a moment ago. Try again shortly.");
+      else toast("Claude isn't open beside this page. Run /run-queue in Claude Code on your computer.", "Copy /run-queue", copyRunQueue, 8000);
+      checkSend();
+    });
+  }
+
   async function openPermissions() {
     var p = null;
     try { p = await window.claude.use("permissions"); } catch (e) { p = null; }
@@ -861,6 +908,7 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
 
   function renderQueue() {
     var items = visibleQueue(), box = $("queue");
+    renderRunNow();
     $("queue-sec").hidden = !items.length;
     $("queue-h").textContent = "In progress · " + items.length;
     var waiting = items.some(function (q) { return q.status === "queued"; });
@@ -1137,12 +1185,15 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
   $("more").addEventListener("click", loadMore);
   $("q").addEventListener("input", function () { state.filter.q = $("q").value; renderLibrary(); });
   $("chan").addEventListener("change", function () { state.filter.chan = $("chan").value; renderLibrary(); });
-  $("copy-cmd").addEventListener("click", function () {
+  function copyRunQueue() {
     var b = $("copy-cmd"), label = b.textContent;
-    var done = function (t) { b.textContent = t; setTimeout(function () { b.textContent = label; }, 1800); };
-    try { navigator.clipboard.writeText("/run-queue").then(function () { done("Copied"); }, function () { done("Copy blocked: type /run-queue"); }); }
+    var done = function (t) { b.textContent = t; toast(t); setTimeout(function () { b.textContent = label; }, 1800); };
+    try { navigator.clipboard.writeText("/run-queue").then(function () { done("Copied /run-queue"); }, function () { done("Copy blocked: type /run-queue"); }); }
     catch (e) { done("Copy blocked: type /run-queue"); }
-  });
+  }
+  $("copy-cmd").addEventListener("click", copyRunQueue);
+  $("run-now").addEventListener("click", runNow);
+  window.addEventListener("focus", function () { if (room) checkSend(); });
   document.addEventListener("click", function (e) { var m = $("menu"); if (m.open && !m.contains(e.target)) m.open = false; });
   window.addEventListener("hashchange", route);
   setInterval(function () { if (!$("queue-sec").hidden) renderQueue(); }, 30000);
@@ -1157,6 +1208,7 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
   } else {
     var slow = setTimeout(function () { if (!state.loaded) $("lib-note").textContent = "Pod TLDR hasn't answered yet. Still trying…"; }, 10000);
     use("sample").then(function (s) { sample = s || null; sampleChecked = true; }, function () { sampleChecked = true; });
+    use("room").then(function (r) { room = r || null; checkSend(); }, function () { room = null; });
     use("mcp").then(function (m) {
       mcp = m || null;
       if (!mcp) { clearTimeout(slow); state.loaded = true; renderAll(); return; }

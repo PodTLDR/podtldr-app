@@ -1,0 +1,517 @@
+"""The queue watcher, run as a real process against a fake server, a fake claude and fake timers.
+
+Every test gets its own HOME, so nothing touches the real ~/.config, systemd or launchd:
+systemctl and launchctl on PATH are stubs that only record their arguments.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import plistlib
+import re
+import stat
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+WATCHER = ROOT / "plugins" / "pod-tldr" / "watcher" / "pod_tldr_watch.py"
+SETUP = ROOT / "plugins" / "pod-tldr" / "skills" / "library-setup" / "SKILL.md"
+TOKEN = "ptd_" + "T" * 43  # low entropy on purpose: a fixture, not a secret
+assert len(TOKEN) == 47
+
+
+class FakeServer:
+    """Answers GET /watch/pending from a script of replies; the last one repeats."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.requests: list[dict] = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                outer.requests.append(
+                    {"path": self.path, "auth": self.headers.get("Authorization")}
+                )
+                reply = (
+                    outer.replies.pop(0) if len(outer.replies) > 1 else outer.replies[0]
+                )
+                if reply == "garbled":
+                    self.wfile.write(b"NOT-HTTP\r\n\r\n")
+                    return
+                if reply == 401:
+                    self.send_response(401)
+                    self.end_headers()
+                    self.wfile.write(b'{"error":"invalid_token"}')
+                    return
+                body = json.dumps({"pending": reply}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+
+
+@pytest.fixture
+def env(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    fakebin = tmp_path / "bin"
+    fakebin.mkdir()
+    record = tmp_path / "commands.log"
+    for tool in ("systemctl", "launchctl"):
+        stub = fakebin / tool
+        stub.write_text(
+            f'#!/bin/sh\necho "{tool} $*" >> "{record}"\n'
+            'case "$*" in *is-active*) echo active;; esac\nexit 0\n'
+        )
+        stub.chmod(0o755)
+    claude = fakebin / "claude"
+    claude.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$PWD" "$@" > "{tmp_path}/claude.args"\n'
+        f'env | grep -E "^CLAUDE" | sort > "{tmp_path}/claude.env"\n'
+        'echo "fake run output"\n'
+        'exit "${FAKE_CLAUDE_EXIT:-0}"\n'
+    )
+    claude.chmod(0o755)
+    # The plugin, installed for the user the way Claude Code lays it out.
+    plugin = home / ".claude/plugins/cache/pod-tldr/pod-tldr/0.5.0"
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / ".claude-plugin/plugin.json").write_text('{"name": "pod-tldr"}')
+    script = plugin / "skills/summarize/scripts/fetch_transcript.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("# stand-in\n")
+    # Another plugin with a file of the same name must not be allowed.
+    other = home / ".claude/plugins/cache/x/other/1.0"
+    (other / ".claude-plugin").mkdir(parents=True)
+    (other / ".claude-plugin/plugin.json").write_text('{"name": "other"}')
+    (other / "skills/summarize/scripts").mkdir(parents=True)
+    (other / "skills/summarize/scripts/fetch_transcript.py").write_text("")
+    e = {
+        "HOME": str(home),
+        "PATH": f"{fakebin}:/usr/bin:/bin",
+        "POD_TLDR_PLATFORM": "linux",
+    }
+    return {
+        "env": e,
+        "home": home,
+        "tmp": tmp_path,
+        "claude": claude,
+        "record": record,
+        "script": script,
+    }
+
+
+def run(env, *args, stdin=None, extra=None):
+    e = {**env["env"], **(extra or {})}
+    return subprocess.run(
+        [sys.executable, str(WATCHER), *args],
+        input=stdin,
+        env=e,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def install(env, server, *more):
+    return run(
+        env,
+        "install",
+        "--token-stdin",
+        "--server",
+        server.url,
+        "--claude",
+        str(env["claude"]),
+        "--token-id",
+        "11111111-2222-3333-4444-555555555555",
+        *more,
+        stdin=TOKEN + "\n",
+    )
+
+
+def state(env):
+    return json.loads(
+        (env["home"] / ".local/state/pod-tldr/state.json").read_text(encoding="utf-8")
+    )
+
+
+def log_text(env):
+    p = env["home"] / ".local/state/pod-tldr/watch.log"
+    return p.read_text(encoding="utf-8") if p.exists() else ""
+
+
+@pytest.fixture
+def server():
+    s = FakeServer([0])
+    yield s
+    s.close()
+
+
+# ------------------------------------------------------------------ install
+
+
+def test_install_on_linux_writes_private_token_units_and_starts_the_timer(env, server):
+    r = install(env, server, "--interval", "120")
+    assert r.returncode == 0, r.stdout + r.stderr
+    home = env["home"]
+    token = home / ".config/pod-tldr/token"
+    assert token.read_text().strip() == TOKEN
+    assert stat.S_IMODE(token.stat().st_mode) == 0o600
+    assert stat.S_IMODE((home / ".config/pod-tldr").stat().st_mode) == 0o700
+    copy = home / ".local/state/pod-tldr/pod_tldr_watch.py"
+    assert copy.read_bytes() == WATCHER.read_bytes() and os.access(copy, os.X_OK)
+    cfg = json.loads((home / ".config/pod-tldr/watch.json").read_text())
+    assert cfg["server"] == server.url and cfg["interval"] == 120
+    assert cfg["claude"] == str(env["claude"])
+    assert cfg["token_id"] == "11111111-2222-3333-4444-555555555555"
+    assert TOKEN not in json.dumps(cfg) and TOKEN not in r.stdout
+
+    units = home / ".config/systemd/user"
+    service = (units / "pod-tldr-watch.service").read_text()
+    timer = (units / "pod-tldr-watch.timer").read_text()
+    assert "Type=oneshot" in service
+    assert f'"{copy}" tick' in service and sys.executable in service
+    assert str(env["claude"].parent) in service  # PATH for a bare timer environment
+    assert "OnUnitActiveSec=120s" in timer and "OnActiveSec=" in timer
+    commands = env["record"].read_text()
+    assert "systemctl --user enable --now pod-tldr-watch.timer" in commands
+
+    # Installing again is safe and takes a new interval.
+    assert install(env, server, "--interval", "300").returncode == 0
+    assert "OnUnitActiveSec=300s" in (units / "pod-tldr-watch.timer").read_text()
+
+
+def test_install_refuses_a_bad_token_and_writes_nothing(env, server):
+    r = run(
+        env,
+        "install",
+        "--token-stdin",
+        "--claude",
+        str(env["claude"]),
+        stdin="eyJ.not.a.token",
+    )
+    assert r.returncode == 6
+    assert not (env["home"] / ".config/pod-tldr").exists()
+    assert not env["record"].exists()
+
+
+def test_install_without_claude_writes_nothing(env, server):
+    r = run(
+        env,
+        "install",
+        "--token-stdin",
+        stdin=TOKEN,
+        extra={"PATH": str(env["record"].parent / "bin-empty") + ":/nonexistent"},
+    )
+    assert r.returncode == 3 and "not found" in r.stdout
+    assert not (env["home"] / ".config/pod-tldr/token").exists()
+
+
+def test_install_on_macos_loads_a_launch_agent(env, server):
+    r = run(
+        env,
+        "install",
+        "--token-stdin",
+        "--server",
+        server.url,
+        "--claude",
+        str(env["claude"]),
+        stdin=TOKEN,
+        extra={"POD_TLDR_PLATFORM": "darwin"},
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    plist = env["home"] / "Library/LaunchAgents/app.podtldr.watch.plist"
+    data = plistlib.loads(plist.read_bytes())
+    assert data["Label"] == "app.podtldr.watch" and data["StartInterval"] == 120
+    assert data["ProgramArguments"][-1] == "tick"
+    assert "launchctl bootstrap gui/" in env["record"].read_text()
+
+
+def test_windows_is_refused(env, server):
+    r = run(
+        env,
+        "install",
+        "--token-stdin",
+        stdin=TOKEN,
+        extra={"POD_TLDR_PLATFORM": "win32"},
+    )
+    assert r.returncode == 5 and "Windows" in r.stdout
+    assert not (env["home"] / ".config/pod-tldr").exists()
+
+
+def test_a_cloud_session_is_refused(env, server):
+    r = run(
+        env,
+        "install",
+        "--token-stdin",
+        "--claude",
+        str(env["claude"]),
+        stdin=TOKEN,
+        extra={"CLAUDE_CODE_REMOTE": "true"},
+    )
+    assert r.returncode == 7 and "cloud" in r.stdout
+    assert not (env["home"] / ".config/pod-tldr").exists()
+
+
+def test_a_timer_that_will_not_start_leaves_nothing_behind(env, server):
+    systemctl = env["claude"].parent / "systemctl"
+    systemctl.write_text(
+        f'#!/bin/sh\necho "systemctl $*" >> "{env["record"]}"\n'
+        'case "$*" in *enable*) echo "Failed to connect to bus" >&2; exit 1;; esac\nexit 0\n'
+    )
+    r = install(env, server)
+    assert r.returncode == 8 and "nothing was installed" in r.stdout
+    home = env["home"]
+    assert not (home / ".config/pod-tldr/token").exists()
+    assert not (home / ".config/pod-tldr/watch.json").exists()
+    assert not (home / ".local/state/pod-tldr").exists()
+    assert not (home / ".config/systemd/user/pod-tldr-watch.timer").exists()
+    assert json.loads(run(env, "status", "--json").stdout)["installed"] is False
+
+
+def test_without_systemd_it_prints_a_cron_line_and_uninstall_names_it(env, server):
+    systemctl = env["claude"].parent / "systemctl"
+    systemctl.write_text("#!/bin/sh\nexit 1\n")  # no user session
+    r = install(env, server)
+    assert r.returncode == 4
+    line = r.stdout.strip().splitlines()[-1]
+    assert line.startswith("*/2 * * * * ") and line.endswith(" tick")
+    assert (
+        json.loads(run(env, "status", "--json").stdout)["timer"] == "cron (not checked)"
+    )
+    out = run(env, "uninstall").stdout
+    assert "crontab" in out and line in out
+
+
+def test_uninstall_removes_everything_and_names_the_token_to_revoke(env, server):
+    assert install(env, server).returncode == 0
+    r = run(env, "uninstall")
+    assert r.returncode == 0
+    assert "11111111-2222-3333-4444-555555555555" in r.stdout
+    home = env["home"]
+    assert not (home / ".config/pod-tldr/token").exists()
+    assert not (home / ".config/pod-tldr/watch.json").exists()
+    assert not (home / ".local/state/pod-tldr").exists()
+    assert not (home / ".config/systemd/user/pod-tldr-watch.timer").exists()
+    assert (
+        "systemctl --user disable --now pod-tldr-watch.timer"
+        in env["record"].read_text()
+    )
+    assert run(env, "status").returncode == 1
+
+
+# ------------------------------------------------------------------ tick
+
+
+def test_empty_queue_costs_one_request_and_no_claude(env, server):
+    assert install(env, server).returncode == 0
+    r = run(env, "tick")
+    assert r.returncode == 0, r.stderr
+    assert len(server.requests) == 1
+    assert server.requests[0] == {"path": "/watch/pending", "auth": f"Bearer {TOKEN}"}
+    assert not (env["tmp"] / "claude.args").exists()
+    assert state(env)["last_result"] == "idle"
+
+
+def test_waiting_links_start_one_headless_run(env, server):
+    assert install(env, server).returncode == 0
+    server.replies = [3, 0]
+    r = run(env, "tick")
+    assert r.returncode == 0, r.stderr
+    args = (env["tmp"] / "claude.args").read_text().splitlines()
+    assert args[0] == str(
+        env["home"] / ".local/state/pod-tldr"
+    )  # runs in its own folder
+    assert args[1:4] == ["-p", "/pod-tldr:run-queue", "--allowedTools"]
+    s = state(env)
+    assert s["last_result"] == "ran" and s["backoff_minutes"] == 0
+    assert "fake run output" in log_text(env)
+    assert len(server.requests) == 2  # before and after the run
+
+
+def allowed(env) -> list:
+    args = (env["tmp"] / "claude.args").read_text().splitlines()
+    return args[args.index("--allowedTools") + 1].split(",")
+
+
+def test_the_unattended_run_may_run_only_the_transcript_script(env, server):
+    assert install(env, server).returncode == 0
+    server.replies = [1, 0]
+    assert run(env, "tick").returncode == 0
+    rules = allowed(env)
+    shell = [r for r in rules if r.startswith("Bash(")]
+    assert shell == [
+        f"Bash(python3 {env['script']}:*)",
+        f'Bash(python3 "{env["script"]}":*)',
+    ], "one script, quoted or not; never python3:* or another plugin's file"
+    assert "Bash(python3:*)" not in rules
+    reads = {r for r in rules if r.startswith("Read(")}
+    assert reads == {
+        "Read(~/.claude/plugins/**)",
+        "Read(~/.cache/pod-tldr/transcripts/**)",
+    }
+    mcp = {r for r in rules if r.startswith("mcp__")}
+    assert len(mcp) == 8 and len(rules) == len(shell) + len(reads) + len(mcp)
+
+
+def test_setup_cron_line_allows_the_same_kinds_of_rules(env):
+    text = SETUP.read_text(encoding="utf-8")
+    m = re.search(r'claude -p "/pod-tldr:run-queue" --allowedTools "([^"]+)"', text)
+    assert m
+    rules = m.group(1).split(",")
+    assert [r for r in rules if r.startswith("Bash(")] == [
+        "Bash(python3 ${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py:*)"
+    ]
+    ns: dict = {}
+    exec(compile(WATCHER.read_text(encoding="utf-8"), str(WATCHER), "exec"), ns)  # noqa: S102 - our own file
+    assert set(ns["BASE_RULES"]) | set(ns["MCP_RULES"]) == {
+        r for r in rules if not r.startswith("Bash(")
+    }
+
+
+def test_the_run_does_not_inherit_the_calling_claude_session(env, server):
+    assert install(env, server).returncode == 0
+    server.replies = [1, 0]
+    extra = {
+        "CLAUDECODE": "1",
+        "CLAUDE_CODE_ENTRYPOINT": "cli",
+        "CLAUDE_CODE_SSE_PORT": "1234",
+        "CLAUDE_CODE_OAUTH_TOKEN": "kept-for-sign-in",
+        "CLAUDE_AGENT_SDK_MCP_NO_PREFIX": "1",
+        "CLAUDE_SOMETHING_NEW": "x",
+        "CLAUDE_CONFIG_DIR": str(env["home"] / ".claude"),
+    }
+    assert run(env, "tick", extra=extra).returncode == 0
+    seen = (env["tmp"] / "claude.env").read_text()
+    assert (
+        "CLAUDECODE" not in seen and "ENTRYPOINT" not in seen and "SSE_PORT" not in seen
+    )
+    assert "AGENT_SDK" not in seen and "SOMETHING_NEW" not in seen
+    assert "CLAUDE_CODE_OAUTH_TOKEN=kept-for-sign-in" in seen
+    assert f"CLAUDE_CONFIG_DIR={env['home'] / '.claude'}" in seen
+
+
+def test_no_plugin_found_means_no_run(env, server):
+    assert install(env, server).returncode == 0
+    env["script"].unlink()
+    server.replies = [2]
+    r = run(env, "tick")
+    assert r.returncode == 1
+    assert not (env["tmp"] / "claude.args").exists()
+    assert "install the plugin for your user" in log_text(env)
+    assert run(env, "check").returncode == 9
+
+
+def test_check_asks_once_and_never_runs(env, server):
+    assert install(env, server).returncode == 0
+    server.replies = [5]
+    r = run(env, "check")
+    assert r.returncode == 0 and "5 waiting" in r.stdout
+    assert len(server.requests) == 1
+    assert not (env["tmp"] / "claude.args").exists()
+    server.replies = [401]
+    assert run(env, "check").returncode == 2
+
+
+def test_failed_runs_back_off_and_skip_the_server_meanwhile(env, server):
+    assert install(env, server).returncode == 0
+    server.replies = [2]
+    r = run(env, "tick", extra={"FAKE_CLAUDE_EXIT": "1"})
+    assert r.returncode == 1
+    s = state(env)
+    assert s["last_result"] == "run_failed" and s["backoff_minutes"] == 2
+    assert "waiting 2 min" in log_text(env)
+    seen = len(server.requests)
+
+    (env["tmp"] / "claude.args").unlink()
+    assert run(env, "tick").returncode == 0
+    assert len(server.requests) == seen, "no request while backing off"
+    assert not (env["tmp"] / "claude.args").exists()
+
+    # Next failure doubles the wait.
+    s["backoff_until"] = 0
+    (env["home"] / ".local/state/pod-tldr/state.json").write_text(json.dumps(s))
+    run(env, "tick", extra={"FAKE_CLAUDE_EXIT": "1"})
+    assert state(env)["backoff_minutes"] == 4
+
+
+def test_one_run_that_leaves_the_queue_as_long_is_fine_two_are_not(env, server):
+    assert install(env, server).returncode == 0
+    server.replies = [2, 2]  # links may have arrived during the run
+    assert run(env, "tick").returncode == 0
+    assert state(env)["last_result"] == "ran" and state(env)["backoff_minutes"] == 0
+    assert run(env, "tick").returncode == 1  # the second time running, it's stuck
+    assert state(env)["backoff_minutes"] == 2
+    assert "did not shrink" in log_text(env)
+
+
+def test_progress_resets_the_streak(env, server):
+    assert install(env, server).returncode == 0
+    server.replies = [2, 2, 2, 1, 1, 1]
+    run(env, "tick")
+    run(env, "tick")  # 2 -> 1: progress
+    assert state(env)["no_progress"] == 0
+    run(env, "tick")
+    assert state(env)["last_result"] == "ran"
+
+
+def test_a_garbled_reply_is_recorded_not_a_crash(env, server):
+    assert install(env, server).returncode == 0
+    server.replies = ["garbled"]
+    r = run(env, "tick")
+    assert r.returncode == 1 and "Traceback" not in r.stderr
+    assert state(env)["last_result"] == "server_unreachable"
+
+
+def test_a_held_lock_means_no_second_run(env, server):
+    assert install(env, server).returncode == 0
+    server.replies = [4]
+    import fcntl
+
+    lock = env["home"] / ".local/state/pod-tldr/run.lock"
+    with open(lock, "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        r = run(env, "tick")
+    assert r.returncode == 0
+    assert not (env["tmp"] / "claude.args").exists()
+    assert state(env)["last_result"] == "busy"
+
+
+def test_a_refused_token_exits_2_and_says_what_to_do(env, server):
+    assert install(env, server).returncode == 0
+    server.replies = [401]
+    r = run(env, "tick")
+    assert r.returncode == 2
+    assert "/library-setup" in log_text(env)
+    out = json.loads(run(env, "status", "--json").stdout)
+    assert out["last_result"] == "token_refused" and out["installed"] is True
+    assert out["timer"] == "active"
+
+
+def test_unreachable_server_is_logged_not_fatal(env, server):
+    assert install(env, server).returncode == 0
+    cfg_path = env["home"] / ".config/pod-tldr/watch.json"
+    cfg = json.loads(cfg_path.read_text())
+    cfg["server"] = "http://127.0.0.1:9"
+    cfg_path.write_text(json.dumps(cfg))
+    r = run(env, "tick")
+    assert r.returncode == 1
+    assert state(env)["last_result"] == "server_unreachable"
+    assert not (env["tmp"] / "claude.args").exists()

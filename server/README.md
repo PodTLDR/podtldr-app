@@ -21,6 +21,11 @@ A remote MCP server that owns the queue and the library of summaries. It stores 
 | `delete_summary` | yes, destructive | Remove an item from your library and queue. |
 | `get_settings` | no | Your summary language and your library page address. |
 | `update_settings` | yes | Change any of those. Only the fields passed change. |
+| `create_device_token` | yes | Make a token for the queue watcher on one computer. Returned once; only its SHA-256 hash is stored. At most 10 live tokens. |
+| `list_device_tokens` | no | Your device tokens, without their secrets: name, created, last used, revoked. |
+| `revoke_device_token` | yes, destructive | Revoke a device token for good. |
+
+A device token can do one thing: `GET /watch/pending` with `Authorization: Bearer ptd_…` answers `{"pending": n}`, the number of your entries that `claim_next` would hand out now (`queued`, or `processing` with an expired lease). The plugin's queue watcher asks this every couple of minutes and starts a headless `/run-queue` only when it is above zero. The route sits outside `/mcp`, so it checks the token itself: 401 for a missing, malformed, unknown or revoked token, 503 when the database does not answer, 429 after `WATCH_RATE_PER_MINUTE` calls (default 30) in a minute from one address (with `FORWARDED_ALLOW_IPS=*`, the last `X-Forwarded-For` entry, which Google's front end appends; the caller writes the first ones), `Cache-Control: no-store` always. A user's sign-in token is not accepted there. An unknown token costs one indexed read and no write; a known one records `last_used_at` at most once a minute.
 
 Tools that take `item` accept the `item_id` from an earlier result or a link.
 
@@ -41,6 +46,7 @@ Two users who add the same item share one `item_id` and one record of its public
 | `library_entries`, `user_settings` | Own rows only, enforced by row-level security | Not used |
 | `items` | Read only, and only items in their own library | Reads and writes |
 | `item_aliases` | Nothing | Reads and writes |
+| `device_tokens` | Own rows only: create, list without `token_hash`, revoke (never un-revoke) | Looks a token up by its hash for `/watch/pending` (`device_pending()`, which only the service role may run) |
 
 A user's token works against the database directly, not only through this server. So a shared row that a user could write is a row any user could forge for everyone. For that reason only the server writes `items`, and only with metadata it looked up itself. Title, creator, duration and language that a user's own run reports are kept inside that user's summary and fill gaps for that user alone.
 

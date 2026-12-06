@@ -25,7 +25,8 @@ all of these:
 
 `resolve_link`, `enqueue`, `list_queue`, `claim_next`, `save_summary`,
 `fail_job`, `list_library`, `get_summary`, `delete_summary`, `get_settings`,
-`update_settings`
+`update_settings`, `create_device_token`, `list_device_tokens`,
+`revoke_device_token`
 
 If more than one connected server has them, use the plugin's entry
 (`mcp__plugin_pod-tldr_Pod_TLDR__…`).

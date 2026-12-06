@@ -76,6 +76,8 @@ def settings() -> Settings:
             "port": port,
             "host": "127.0.0.1",
             "public_base_url": f"http://127.0.0.1:{port}",
+            # Every test client shares one address; the limit has its own unit test.
+            "watch_rate_per_minute": 10000,
         }
     )
 

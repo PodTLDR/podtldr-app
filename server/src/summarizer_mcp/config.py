@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     # Addresses of the reverse proxies whose X-Forwarded-* headers are trusted.
     # Comma-separated IPs or networks; never "*" unless every client is a proxy.
     forwarded_allow_ips: str = "127.0.0.1"
+    # Calls to /watch/pending per client address per minute. A watcher makes one
+    # every couple of minutes.
+    watch_rate_per_minute: int = 30
 
     @field_validator("public_base_url", "supabase_url")
     @classmethod

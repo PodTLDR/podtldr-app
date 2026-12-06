@@ -76,3 +76,60 @@ def test_page_has_no_artifact_store_or_cloud_trigger():
 def test_summary_page_points_at_the_plugin_page():
     link = ROOT / "summary-page" / "index.html"
     assert link.resolve() == PAGE.resolve()
+
+
+def test_summarize_now_uses_room_and_setup_declares_it():
+    js = page_script()
+    assert 'use("room")' in js
+    assert declared_capabilities().get("room") == {}
+    # The platform proves the click from the call itself, so nothing may be awaited
+    # between the click handler's start and sendToClaudeSession.
+    handler = js[js.index("function runNow()") :]
+    handler = handler[: handler.index("sendToClaudeSession")]
+    assert "await" not in handler and "then(" not in handler
+    assert '$("run-now").addEventListener("click", runNow)' in js
+    assert 'deliver: "send"' in js and 'request: "run_queue"' in js
+    # A claude.ai chat that the page would open cannot fetch transcripts.
+    sendable = js[js.index("var SENDABLE") :].split(";", 1)[0]
+    assert "available_if_opened" not in sendable
+
+
+def test_run_queue_answers_the_page_request_and_guards_for_a_local_shell():
+    skill = (PLUGIN / "skills" / "run-queue" / "SKILL.md").read_text(encoding="utf-8")
+    head = skill.split("---")[1]
+    assert "run_queue" in head, "the description must route the page's request here"
+    guard = skill.index("fetch_transcript.py --check")
+    assert guard < skill.index("Call `claim_next`"), "check the shell before claiming"
+    assert "Claim nothing" in skill
+
+
+def test_device_token_tools_stay_off_the_page():
+    declared = set(declared_capabilities()["mcp"]["servers"][0]["tools"])
+    assert not {t for t in declared if "device_token" in t}
+
+
+def test_transcript_check_refuses_a_cloud_session():
+    import subprocess
+    import sys
+
+    script = PLUGIN / "skills" / "summarize" / "scripts" / "fetch_transcript.py"
+    run = lambda **env: subprocess.run(  # noqa: E731
+        [sys.executable, str(script), "--check"],
+        env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", **env},
+        capture_output=True,
+        text=True,
+    )
+    assert run().returncode == 0
+    remote = run(CLAUDE_CODE_REMOTE="true")
+    assert remote.returncode == 3 and "cloud session" in remote.stdout
+    assert run(CLAUDE_CODE_REMOTE="false").returncode == 0
+
+
+def test_reinstall_revokes_the_earlier_token_only_after_a_good_install():
+    """Revoking it first would leave a still-installed old watcher with a dead token."""
+    text = SETUP.read_text(encoding="utf-8")
+    step = text[text.index("### 4b.") : text.index("### 4c.")]
+    act = step.index("Act on the exit code")
+    mentions = [m.start() for m in re.finditer(r"[Rr]evoke the earlier token", step)]
+    assert mentions and all(i > act for i in mentions)
+    assert "Revoke only the new token" in step or "revoke only the new token" in step

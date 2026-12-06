@@ -1,0 +1,792 @@
+#!/usr/bin/env python3
+"""Pod TLDR queue watcher: run /run-queue on this computer when links are waiting.
+
+Usage:
+  pod_tldr_watch.py install --token-stdin [--token-id ID] [--interval SECONDS]
+                            [--server URL] [--claude PATH]
+  pod_tldr_watch.py tick
+  pod_tldr_watch.py check
+  pod_tldr_watch.py status [--json]
+  pod_tldr_watch.py uninstall
+
+A timer runs `tick` every couple of minutes. Each tick asks the Pod TLDR server
+how many of the user's links are waiting (GET /watch/pending, with a device
+token that can read nothing else). Only when that number is above zero, and no
+run is already going, does it start Claude Code headless:
+
+  claude -p "/pod-tldr:run-queue" --allowedTools ...
+
+An empty queue costs one small HTTP request and no Claude usage. A run that
+fails, or two runs in a row that leave the queue no shorter, make the next ones
+wait 2, 4, 8 ... up to 60 minutes, so a lapsed sign-in cannot start Claude
+every two minutes. `check` asks the server once and starts nothing.
+
+The headless run reads transcripts, which are untrusted text, with nobody
+watching. So it may run exactly one command, the plugin's own transcript
+script, and read only the plugin's files and the folder that script writes
+long transcripts to; it never gets a general shell.
+
+Files (XDG_CONFIG_HOME and XDG_STATE_HOME are respected):
+  ~/.config/pod-tldr/token          the device token, mode 0600
+  ~/.config/pod-tldr/watch.json     server, interval, claude path, token id
+  ~/.local/state/pod-tldr/          this script's installed copy, state.json,
+                                    watch.log, run.lock; Claude runs here
+Timer: systemd user units pod-tldr-watch.{service,timer} on Linux, a
+LaunchAgent (app.podtldr.watch) on macOS. Windows is not supported yet.
+
+Standard library only; Python 3.9 or later.
+"""
+
+from __future__ import annotations
+
+import argparse
+import http.client
+import json
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+DEFAULT_SERVER = "https://mcp.podtldr.app"
+DEFAULT_INTERVAL = 120
+RUN_TIMEOUT = 30 * 60
+MAX_BACKOFF_MINUTES = 60
+LOG_LIMIT = 256 * 1024
+TOKEN_RE = re.compile(r"^ptd_[A-Za-z0-9_-]{43}$")
+UNIT = "pod-tldr-watch"
+LABEL = "app.podtldr.watch"
+SCRIPT_NAME = "pod_tldr_watch.py"
+
+# What the headless run may use without asking: the plugin's own files, the
+# folder fetch_transcript.py writes long transcripts to, that one script (and
+# nothing else through the shell), and the four queue tools under both names a
+# headless run can see them by (the claude.ai connector's, and the plugin's own).
+QUEUE_TOOLS = ("get_settings", "claim_next", "save_summary", "fail_job")
+BASE_RULES = (
+    "Read(~/.claude/plugins/**)",
+    "Read(~/.cache/pod-tldr/transcripts/**)",
+)
+MCP_RULES = tuple(
+    ["mcp__claude_ai_Pod_TLDR__" + t for t in QUEUE_TOOLS]
+    + ["mcp__plugin_pod-tldr_Pod_TLDR__" + t for t in QUEUE_TOOLS]
+)
+TRANSCRIPT_SCRIPT = Path("skills", "summarize", "scripts", "fetch_transcript.py")
+RUN_PROMPT = "/pod-tldr:run-queue"
+# Every CLAUDE* variable is dropped from the child's environment: ones set by a
+# Claude session that ran `tick` by hand (CLAUDECODE, CLAUDE_CODE_*,
+# CLAUDE_AGENT_SDK_*, ...) can change what the child sees, even rename its MCP
+# tools so the allow rules stop matching. Only these, which choose where the
+# config lives and how to sign in, are kept.
+KEEP_CLAUDE_ENV = {
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+}
+
+# Exit codes the setup skill reads.
+OK, FAILED, TOKEN_REFUSED, NO_CLAUDE, NO_TIMER, UNSUPPORTED, BAD_TOKEN = (
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+)
+REMOTE, TIMER_FAILED, NO_PLUGIN = 7, 8, 9
+
+
+class TokenRefused(Exception):
+    pass
+
+
+# ------------------------------------------------------------------ paths
+
+
+def _home() -> Path:
+    return Path(os.environ.get("HOME") or Path.home())
+
+
+def _xdg(var: str, default: str) -> Path:
+    v = os.environ.get(var)
+    return Path(v) if v and os.path.isabs(v) else _home() / default
+
+
+def config_dir() -> Path:
+    return _xdg("XDG_CONFIG_HOME", ".config") / "pod-tldr"
+
+
+def state_dir() -> Path:
+    return _xdg("XDG_STATE_HOME", ".local/state") / "pod-tldr"
+
+
+def token_path() -> Path:
+    return config_dir() / "token"
+
+
+def config_path() -> Path:
+    return config_dir() / "watch.json"
+
+
+def state_path() -> Path:
+    return state_dir() / "state.json"
+
+
+def log_path() -> Path:
+    return state_dir() / "watch.log"
+
+
+def installed_script() -> Path:
+    return state_dir() / SCRIPT_NAME
+
+
+def systemd_dir() -> Path:
+    return _xdg("XDG_CONFIG_HOME", ".config") / "systemd" / "user"
+
+
+def launch_agent() -> Path:
+    return _home() / "Library" / "LaunchAgents" / (LABEL + ".plist")
+
+
+def platform_name() -> str:
+    # POD_TLDR_PLATFORM lets the tests render another system's files.
+    p = os.environ.get("POD_TLDR_PLATFORM") or sys.platform
+    if p.startswith("linux"):
+        return "linux"
+    if p == "darwin":
+        return "darwin"
+    if p.startswith(("win", "cygwin", "msys")):
+        return "windows"
+    return p
+
+
+# ------------------------------------------------------------------ small helpers
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_private(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def _write_json(path: Path, data: dict) -> None:
+    _write_private(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+
+
+def _now_iso(t: float | None = None) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(t))
+
+
+def log(message: str) -> None:
+    path = log_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size > LOG_LIMIT:
+            os.replace(path, path.with_name(path.name + ".1"))
+        with path.open("a", encoding="utf-8") as f:
+            for line in message.rstrip().splitlines() or [""]:
+                f.write(f"{_now_iso()} {line}\n")
+    except OSError:
+        pass
+
+
+def load_config() -> dict:
+    cfg = _read_json(config_path())
+    cfg.setdefault("server", DEFAULT_SERVER)
+    cfg.setdefault("interval", DEFAULT_INTERVAL)
+    return cfg
+
+
+def read_token() -> str | None:
+    try:
+        token = token_path().read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return token if TOKEN_RE.match(token) else None
+
+
+# ------------------------------------------------------------------ the server
+
+
+def fetch_pending(server: str, token: str, timeout: float = 20) -> int:
+    req = urllib.request.Request(
+        server.rstrip("/") + "/watch/pending",
+        headers={
+            "Authorization": "Bearer " + token,
+            "Accept": "application/json",
+            "User-Agent": "pod-tldr-watch",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = json.loads(r.read(4096).decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise TokenRefused() from e
+        raise
+    except http.client.HTTPException as e:  # a cut-off or garbled reply
+        raise OSError(f"bad reply: {type(e).__name__}") from e
+    n = body.get("pending") if isinstance(body, dict) else None
+    if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+        raise ValueError("unexpected answer from the server")
+    return n
+
+
+# ------------------------------------------------------------------ tick
+
+
+class Lock:
+    """An exclusive, non-blocking lock that the OS releases if this process dies."""
+
+    def __init__(self, path: Path):
+        self.path, self.fd = path, None  # type: Path, Optional[int]
+
+    def acquire(self) -> bool:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(self.path), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except ImportError:  # no flock (Windows): the file's existence is the lock
+            os.close(fd)
+            try:
+                fd = os.open(str(self.path) + ".x", os.O_CREAT | os.O_EXCL)
+            except FileExistsError:
+                return False
+        except OSError:
+            os.close(fd)
+            return False
+        self.fd = fd
+        return True
+
+    def release(self) -> None:
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+            try:
+                os.unlink(str(self.path) + ".x")
+            except OSError:
+                pass
+
+
+def claude_dir() -> Path:
+    v = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(v) if v and os.path.isabs(v) else _home() / ".claude"
+
+
+def transcript_scripts() -> list:
+    """The pod-tldr plugin's transcript script in every installed copy of the plugin.
+
+    Found again on every run, so a plugin update that moves the files is picked up.
+    """
+    found = []
+    for script in sorted(
+        (claude_dir() / "plugins").glob("**/" + str(TRANSCRIPT_SCRIPT))
+    ):
+        root = script.parents[3]
+        manifest = _read_json(root / ".claude-plugin" / "plugin.json")
+        if manifest.get("name") == "pod-tldr" and " " not in str(script):
+            found.append(str(script))
+    return found
+
+
+def allowed_tools(scripts: list) -> str:
+    rules = list(BASE_RULES)
+    for s in scripts:
+        # Claude may quote the path or not; both forms run only this script.
+        rules += [f"Bash(python3 {s}:*)", f'Bash(python3 "{s}":*)']
+    return ",".join(rules + list(MCP_RULES))
+
+
+def child_env(claude: str) -> dict:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("CLAUDE") or k in KEEP_CLAUDE_ENV
+    }
+    extra = [os.path.dirname(claude), os.path.dirname(sys.executable)]
+    env["PATH"] = os.pathsep.join(
+        extra + [os.environ.get("PATH") or "/usr/local/bin:/usr/bin:/bin"]
+    )
+    return env
+
+
+def run_claude(cfg: dict) -> tuple:
+    """Start the headless queue run. Returns (exit code, last lines of its output)."""
+    claude = cfg.get("claude") or shutil.which("claude")
+    if not claude or not os.path.exists(claude):
+        return NO_CLAUDE, "claude was not found; run /library-setup again"
+    scripts = transcript_scripts()
+    if not scripts:
+        return NO_PLUGIN, (
+            f"The pod-tldr plugin's {TRANSCRIPT_SCRIPT} was not found under "
+            f"{claude_dir() / 'plugins'}; install the plugin for your user."
+        )
+    env = child_env(claude)
+    cwd = state_dir()
+    cwd.mkdir(parents=True, exist_ok=True)
+    try:
+        p = subprocess.run(
+            [claude, "-p", RUN_PROMPT, "--allowedTools", allowed_tools(scripts)],
+            cwd=str(cwd),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=RUN_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as e:
+        out = e.output.decode("utf-8", "replace") if e.output else ""
+        return 124, out[-2000:] + f"\n(stopped after {RUN_TIMEOUT // 60} minutes)"
+    except OSError as e:
+        return NO_CLAUDE, f"could not start claude: {e}"
+    return p.returncode, p.stdout.decode("utf-8", "replace")[-2000:]
+
+
+def tick() -> int:
+    cfg, state = load_config(), _read_json(state_path())
+    now = time.time()
+    if float(state.get("backoff_until") or 0) > now:
+        return OK  # waiting after a failed run; no request, no log line
+    token = read_token()
+    if not token:
+        log("No device token. Run /library-setup again to set up the watcher.")
+        state.update(last_tick=_now_iso(now), last_result="no_token")
+        _write_json(state_path(), state)
+        return TOKEN_REFUSED
+
+    state["last_tick"] = _now_iso(now)
+    try:
+        before = fetch_pending(cfg["server"], token)
+    except TokenRefused:
+        log(
+            "The server refused the device token (revoked or unknown). "
+            "Run /library-setup again to set up the watcher."
+        )
+        state["last_result"] = "token_refused"
+        _write_json(state_path(), state)
+        return TOKEN_REFUSED
+    except (OSError, ValueError) as e:  # URLError and timeouts are OSErrors
+        log(f"Could not reach {cfg['server']}: {e}")
+        state["last_result"] = "server_unreachable"
+        _write_json(state_path(), state)
+        return FAILED
+
+    state["last_pending"] = before
+    if before == 0:
+        state["last_result"] = "idle"
+        _write_json(state_path(), state)
+        return OK
+
+    lock = Lock(state_dir() / "run.lock")
+    if not lock.acquire():
+        state["last_result"] = "busy"
+        _write_json(state_path(), state)
+        return OK
+    try:
+        log(f"{before} waiting: starting {RUN_PROMPT}")
+        state.update(last_run=_now_iso(), last_result="running")
+        _write_json(state_path(), state)
+        code, output = run_claude(cfg)
+        if output.strip():
+            log(output)
+        try:
+            after: int | None = fetch_pending(cfg["server"], token)
+        except (TokenRefused, OSError, ValueError):
+            after = None
+    finally:
+        lock.release()
+
+    state = _read_json(state_path())
+    state["last_run_exit"] = code
+    # One run that leaves the queue as long is not proof of trouble: links may have
+    # arrived during it. Two in a row are (a lapsed sign-in looks exactly like this).
+    stuck = code == 0 and after is not None and after >= before
+    streak = int(state.get("no_progress") or 0) + 1 if stuck else 0
+    state["no_progress"] = streak
+    if code == 0 and streak < 2:
+        state.update(last_result="ran", backoff_minutes=0, backoff_until=0)
+        log(f"Run finished; {after if after is not None else '?'} still waiting.")
+    else:
+        minutes = min(
+            max(2, int(state.get("backoff_minutes") or 0) * 2), MAX_BACKOFF_MINUTES
+        )
+        why = (
+            f"exit code {code}"
+            if code
+            else f"queue did not shrink ({before} -> {after})"
+        )
+        state.update(
+            last_result="run_failed",
+            backoff_minutes=minutes,
+            backoff_until=time.time() + minutes * 60,
+        )
+        log(f"Run did not help ({why}); waiting {minutes} min before the next try.")
+    _write_json(state_path(), state)
+    return OK if state["last_result"] == "ran" else FAILED
+
+
+# ------------------------------------------------------------------ install
+
+
+def check() -> int:
+    """Ask the server once and report; never starts a run. For setup to verify an install."""
+    cfg, token = load_config(), read_token()
+    if not token:
+        print("No device token installed.")
+        return TOKEN_REFUSED
+    try:
+        n = fetch_pending(cfg["server"], token)
+    except TokenRefused:
+        print("The server refused the device token (revoked or unknown).")
+        return TOKEN_REFUSED
+    except (OSError, ValueError) as e:
+        print(f"Could not reach {cfg['server']}: {e}")
+        return FAILED
+    print(f"Reached {cfg['server']}: {n} waiting.")
+    scripts = transcript_scripts()
+    if not scripts:
+        print(
+            f"But the pod-tldr plugin's {TRANSCRIPT_SCRIPT} was not found under {claude_dir() / 'plugins'}."
+        )
+        return NO_PLUGIN
+    return OK
+
+
+def in_cloud_session() -> bool:
+    return os.environ.get("CLAUDE_CODE_REMOTE", "").lower() not in ("", "0", "false")
+
+
+def _remove_install_files() -> None:
+    for p in (token_path(), config_path()):
+        if p.exists():
+            p.unlink()
+    if state_dir().exists():
+        shutil.rmtree(str(state_dir()), ignore_errors=True)
+
+
+def find_claude(given: str | None) -> str | None:
+    candidates = [given] if given else []
+    found = shutil.which("claude")
+    if found:
+        candidates.append(found)
+    home = _home()
+    candidates += [
+        str(home / ".local/bin/claude"),
+        str(home / ".claude/local/claude"),
+        "/usr/local/bin/claude",
+        "/opt/homebrew/bin/claude",
+    ]
+    for c in candidates:
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return os.path.abspath(c)
+    return None
+
+
+def _path_for(claude: str) -> str:
+    dirs = [os.path.dirname(claude), os.path.dirname(sys.executable)]
+    dirs += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+    seen: list = []
+    for d in dirs:
+        if d and d not in seen:
+            seen.append(d)
+    return ":".join(seen)
+
+
+def systemd_units(interval: int, claude: str) -> dict:
+    exe, script = sys.executable, installed_script()
+    service = (
+        "[Unit]\n"
+        "Description=Pod TLDR queue watcher (runs /run-queue when links are waiting)\n\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        f'ExecStart="{exe}" "{script}" tick\n'
+        f'Environment="PATH={_path_for(claude)}"\n'
+        f"TimeoutStartSec={RUN_TIMEOUT + 300}\n"
+        "SuccessExitStatus=1 2 3\n"
+    )
+    timer = (
+        "[Unit]\n"
+        "Description=Check the Pod TLDR queue every few minutes\n\n"
+        "[Timer]\n"
+        "OnActiveSec=30s\n"
+        "OnBootSec=2min\n"
+        f"OnUnitActiveSec={interval}s\n"
+        "AccuracySec=15s\n\n"
+        "[Install]\n"
+        "WantedBy=timers.target\n"
+    )
+    return {UNIT + ".service": service, UNIT + ".timer": timer}
+
+
+def launch_agent_plist(interval: int, claude: str) -> bytes:
+    return plistlib.dumps(
+        {
+            "Label": LABEL,
+            "ProgramArguments": [sys.executable, str(installed_script()), "tick"],
+            "StartInterval": interval,
+            "RunAtLoad": True,
+            "ProcessType": "Background",
+            "EnvironmentVariables": {"PATH": _path_for(claude)},
+            "StandardOutPath": str(state_dir() / "launchd.log"),
+            "StandardErrorPath": str(state_dir() / "launchd.log"),
+        }
+    )
+
+
+def _cmd(args: list) -> tuple:
+    try:
+        p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except OSError as e:
+        return 127, str(e)
+    return p.returncode, p.stdout.decode("utf-8", "replace").strip()
+
+
+def _has_systemd_user() -> bool:
+    if not shutil.which("systemctl"):
+        return False
+    code, _ = _cmd(["systemctl", "--user", "show-environment"])
+    return code == 0
+
+
+def cron_line() -> str:
+    return f'*/2 * * * * "{sys.executable}" "{installed_script()}" tick'
+
+
+def install(args: argparse.Namespace) -> int:
+    plat = platform_name()
+    if in_cloud_session():
+        print(
+            "This is a Claude Code cloud session: YouTube blocks transcript fetches "
+            "here. Install the watcher from Claude Code on your own computer."
+        )
+        return REMOTE
+    if plat == "windows":
+        print(
+            "The watcher does not support Windows yet. Use a scheduled /run-queue "
+            "instead (see /library-setup)."
+        )
+        return UNSUPPORTED
+    if args.token_stdin:
+        token = sys.stdin.read().strip()
+        if not TOKEN_RE.match(token):
+            print(
+                "That is not a Pod TLDR device token (ptd_...). Nothing was installed."
+            )
+            return BAD_TOKEN
+    else:
+        token = read_token() or ""
+        if not token:
+            print("No device token: pass one with --token-stdin.")
+            return BAD_TOKEN
+    interval = max(60, min(int(args.interval), 3600))
+    claude = find_claude(args.claude)
+    if not claude:
+        print(
+            "Claude Code (claude) was not found on this computer. Install it, or "
+            "pass its path with --claude. Nothing was installed."
+        )
+        return NO_CLAUDE
+
+    _write_private(token_path(), token + "\n")
+    cfg = load_config() if config_path().exists() else {}
+    cfg.update(
+        server=(args.server or cfg.get("server") or DEFAULT_SERVER).rstrip("/"),
+        interval=interval,
+        claude=claude,
+        installed_at=_now_iso(),
+        timer="cron",
+    )
+    if args.token_id:
+        cfg["token_id"] = args.token_id
+    if plat == "linux" and _has_systemd_user():
+        cfg["timer"] = "systemd"
+    elif plat == "darwin":
+        cfg["timer"] = "launchd"
+    _write_json(config_path(), cfg)
+    state_dir().mkdir(parents=True, exist_ok=True)
+    os.chmod(state_dir(), 0o700)
+    here = Path(__file__).resolve()
+    if here != installed_script().resolve():
+        shutil.copyfile(str(here), str(installed_script()))
+    os.chmod(installed_script(), 0o755)
+    # A new token starts with a clean slate.
+    _write_json(state_path(), {"installed_at": cfg["installed_at"]})
+
+    if plat == "linux" and _has_systemd_user():
+        d = systemd_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        for name, text in systemd_units(interval, claude).items():
+            (d / name).write_text(text, encoding="utf-8")
+        _cmd(["systemctl", "--user", "daemon-reload"])
+        code, out = _cmd(["systemctl", "--user", "enable", "--now", UNIT + ".timer"])
+        if code != 0:
+            for name in (UNIT + ".service", UNIT + ".timer"):
+                (d / name).unlink()
+            _cmd(["systemctl", "--user", "daemon-reload"])
+            _remove_install_files()
+            print(f"Could not start the systemd timer, so nothing was installed: {out}")
+            return TIMER_FAILED
+        # Restart so a changed interval takes effect now.
+        _cmd(["systemctl", "--user", "restart", UNIT + ".timer"])
+        print(f"Installed: systemd user timer {UNIT}.timer, every {interval} s.")
+    elif plat == "darwin":
+        plist = launch_agent()
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        plist.write_bytes(launch_agent_plist(interval, claude))
+        domain = f"gui/{os.getuid()}"
+        _cmd(["launchctl", "bootout", f"{domain}/{LABEL}"])
+        code, out = _cmd(["launchctl", "bootstrap", domain, str(plist)])
+        if code != 0:
+            plist.unlink()
+            _remove_install_files()
+            print(f"Could not load the LaunchAgent, so nothing was installed: {out}")
+            return TIMER_FAILED
+        print(f"Installed: LaunchAgent {LABEL}, every {interval} s.")
+    else:
+        print(
+            "No supported timer here (systemd user session or macOS launchd). "
+            "Add this line to your crontab (crontab -e) to check every 2 minutes:"
+        )
+        print(cron_line())
+        return NO_TIMER
+    print(f"Log: {log_path()}")
+    return OK
+
+
+def uninstall(_: argparse.Namespace) -> int:
+    cfg = load_config()
+    plat = platform_name()
+    if plat == "linux" and shutil.which("systemctl"):
+        _cmd(["systemctl", "--user", "disable", "--now", UNIT + ".timer"])
+        _cmd(["systemctl", "--user", "stop", UNIT + ".service"])
+        removed = False
+        for name in (UNIT + ".service", UNIT + ".timer"):
+            p = systemd_dir() / name
+            if p.exists():
+                p.unlink()
+                removed = True
+        if removed:
+            _cmd(["systemctl", "--user", "daemon-reload"])
+    elif plat == "darwin":
+        _cmd(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"])
+        if launch_agent().exists():
+            launch_agent().unlink()
+    _remove_install_files()
+    print("Removed the watcher, its timer and its token file from this computer.")
+    if cfg.get("timer") == "cron":
+        print("Also remove this line from your crontab (crontab -e):")
+        print(cron_line())
+    if cfg.get("token_id"):
+        print(f"Revoke its token on the server too: token_id {cfg['token_id']}")
+    return OK
+
+
+# ------------------------------------------------------------------ status
+
+
+def timer_state() -> str:
+    plat = platform_name()
+    if load_config().get("timer") == "cron":
+        return "cron (not checked)"
+    if plat == "linux":
+        if not (systemd_dir() / (UNIT + ".timer")).exists():
+            return "not installed"
+        code, out = _cmd(["systemctl", "--user", "is-active", UNIT + ".timer"])
+        return out or ("active" if code == 0 else "unknown")
+    if plat == "darwin":
+        if not launch_agent().exists():
+            return "not installed"
+        code, _ = _cmd(["launchctl", "print", f"gui/{os.getuid()}/{LABEL}"])
+        return "loaded" if code == 0 else "not loaded"
+    return "not supported"
+
+
+def status(args: argparse.Namespace) -> int:
+    cfg, state = load_config(), _read_json(state_path())
+    installed = config_path().exists() and read_token() is not None
+    backoff_until = float(state.get("backoff_until") or 0)
+    info: dict[str, Any] = {
+        "installed": installed,
+        "timer": timer_state(),
+        "server": cfg.get("server"),
+        "interval_seconds": cfg.get("interval"),
+        "claude": cfg.get("claude"),
+        "token_id": cfg.get("token_id"),
+        "last_tick": state.get("last_tick"),
+        "last_result": state.get("last_result"),
+        "last_pending": state.get("last_pending"),
+        "last_run": state.get("last_run"),
+        "last_run_exit": state.get("last_run_exit"),
+        "waiting_until": _now_iso(backoff_until)
+        if backoff_until > time.time()
+        else None,
+        "log": str(log_path()),
+    }
+    if args.json:
+        print(json.dumps(info, indent=2))
+    else:
+        for k, v in info.items():
+            print(f"{k}: {'-' if v is None else v}")
+    return OK if installed else FAILED
+
+
+# ------------------------------------------------------------------ main
+
+
+def main(argv: list | None = None) -> int:
+    ap = argparse.ArgumentParser(prog=SCRIPT_NAME, description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    i = sub.add_parser("install", help="install or update the watcher and its timer")
+    i.add_argument(
+        "--token-stdin", action="store_true", help="read the device token from stdin"
+    )
+    i.add_argument("--token-id", help="the token's id, kept so uninstall can name it")
+    i.add_argument(
+        "--interval",
+        type=int,
+        default=DEFAULT_INTERVAL,
+        help="seconds between checks (60-3600)",
+    )
+    i.add_argument("--server", help=f"server address (default {DEFAULT_SERVER})")
+    i.add_argument("--claude", help="path to the claude executable")
+    sub.add_parser("tick", help="check once; run the queue if anything is waiting")
+    sub.add_parser("check", help="ask the server once; never starts a run")
+    s = sub.add_parser("status", help="show what is installed and the last check")
+    s.add_argument("--json", action="store_true")
+    sub.add_parser("uninstall", help="remove the timer, the token file and the state")
+    args = ap.parse_args(argv)
+    return {
+        "install": install,
+        "tick": lambda _: tick(),
+        "check": lambda _: check(),
+        "status": status,
+        "uninstall": uninstall,
+    }[args.cmd](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

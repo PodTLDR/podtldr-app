@@ -357,3 +357,35 @@ class DeleteResult(BaseModel):
 class SettingsOut(BaseModel):
     summary_language: str = Field(description="Language your summaries are written in.")
     page_url: str | None = Field(description="Address of your library page, if set.")
+
+
+# ------------------------------------------------------------------ device tokens
+
+DEVICE_TOKEN = re.compile(r"^ptd_[A-Za-z0-9_-]{43}$")
+
+
+class DeviceTokenOut(BaseModel):
+    token_id: str
+    name: str
+    created_at: str
+    last_used_at: str | None = Field(
+        description="When the watcher last checked in with it. Null if never."
+    )
+    revoked_at: str | None = Field(description="When it was revoked. Null if live.")
+
+
+class DeviceTokenCreated(BaseModel):
+    token: str = Field(
+        description="The secret, shown only this once. It can read only how many of your "
+        "items are waiting. Store it on the device; never show it in chat."
+    )
+    device_token: DeviceTokenOut
+
+
+class DeviceTokenList(BaseModel):
+    tokens: list[DeviceTokenOut]
+
+
+class DeviceTokenRevoked(BaseModel):
+    revoked: bool = Field(description="False if no token of yours has that id.")
+    device_token: DeviceTokenOut | None = None

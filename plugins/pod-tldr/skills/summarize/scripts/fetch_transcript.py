@@ -6,6 +6,14 @@
 """Fetch a YouTube video's transcript as timestamped text.
 
 Usage: fetch_transcript.py <url-or-id> [--lang en,es] [--max-chars N]
+       fetch_transcript.py --check
+
+--check only says whether this machine can fetch transcripts: it exits 3 in a
+Claude Code cloud session (CLAUDE_CODE_REMOTE is set), where YouTube blocks
+the requests, and 0 otherwise. It fetches nothing.
+
+Long transcripts are written to ~/.cache/pod-tldr/transcripts/, one fixed
+place, so a headless run can be allowed to read exactly that folder.
 
 Backends, tried in order:
   1. youtube-transcript-api  (if this Python cannot import it and `uv` is on
@@ -190,7 +198,26 @@ def merge(segs, window=20.0):
     return out
 
 
+def check():
+    if os.environ.get("CLAUDE_CODE_REMOTE", "").lower() not in ("", "0", "false"):
+        print(
+            "remote: this is a Claude Code cloud session; YouTube blocks transcript "
+            "fetches here. Run it in Claude Code on your own computer."
+        )
+        sys.exit(3)
+    print(f"local: python {sys.version.split()[0]}")
+    sys.exit(0)
+
+
+def transcript_dir():
+    d = os.path.join(os.path.expanduser("~"), ".cache", "pod-tldr", "transcripts")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
 def main():
+    if sys.argv[1:] == ["--check"]:
+        check()
     ap = argparse.ArgumentParser()
     ap.add_argument("video")
     ap.add_argument("--lang", default="en")
@@ -243,7 +270,7 @@ def main():
     text = "\n".join(header + body) + "\n"
 
     if len(text) > a.max_chars:
-        path = os.path.join(tempfile.gettempdir(), f"yt-transcript-{vid}.txt")
+        path = os.path.join(transcript_dir(), f"yt-transcript-{vid}.txt")
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(text)
         print("\n".join(header))

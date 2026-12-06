@@ -9,6 +9,7 @@ key instead, because only the server may write shared rows.
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -16,6 +17,8 @@ import httpx
 log = logging.getLogger(__name__)
 
 ENTRY_SELECT = "*,item:items(*)"
+# Everything but token_hash, which signed-in users may not read.
+DEVICE_TOKEN_SELECT = "id,name,created_at,last_used_at,revoked_at"
 
 
 class StoreError(Exception):
@@ -244,3 +247,48 @@ class Store:
             prefer="resolution=merge-duplicates,return=representation",
         )
         return rows[0]
+
+    # ---- device tokens ---------------------------------------------------------------
+
+    async def create_device_token(self, token: str, name: str, token_hash: str) -> dict:
+        rows = await self._send(
+            "POST",
+            "/device_tokens",
+            self._user(token),
+            params={"select": DEVICE_TOKEN_SELECT},
+            json={"name": name, "token_hash": token_hash},
+            prefer="return=representation",
+        )
+        return rows[0]
+
+    async def list_device_tokens(self, token: str) -> list[dict]:
+        return await self._send(
+            "GET",
+            "/device_tokens",
+            self._user(token),
+            params={"select": DEVICE_TOKEN_SELECT, "order": "created_at.asc,id.asc"},
+        )
+
+    async def revoke_device_token(self, token: str, token_id: str) -> dict | None:
+        rows = await self._send(
+            "PATCH",
+            "/device_tokens",
+            self._user(token),
+            params={"id": f"eq.{token_id}", "select": DEVICE_TOKEN_SELECT},
+            # The database sets the time itself; any timestamp here only marks it revoked.
+            json={"revoked_at": datetime.now(UTC).isoformat()},
+            prefer="return=representation",
+        )
+        return rows[0] if rows else None
+
+    # ---- the watcher's question, as the server ---------------------------------------
+
+    async def device_pending(self, token_hash: str) -> int | None:
+        """Pending count for the token's owner, or None for an unknown or revoked token."""
+        rows = await self._send(
+            "POST",
+            "/rpc/device_pending",
+            self._service(),
+            json={"p_token_hash": token_hash},
+        )
+        return int(rows[0]["pending"]) if rows else None
