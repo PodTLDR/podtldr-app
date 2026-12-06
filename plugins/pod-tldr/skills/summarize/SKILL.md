@@ -1,6 +1,6 @@
 ---
-name: yt-summary
-description: Summarize a YouTube video into a bottom line, key ideas and linked chapters, and save it to the user's Pod TLDR library. Use whenever the user pastes a YouTube link (youtube.com/watch, youtu.be, /shorts/, /live/, /embed/) or a bare 11-character video ID and wants a summary, highlights, takeaways, notes, or a TL;DR of the video.
+name: summarize
+description: Summarize a video from its link (YouTube today) into a bottom line, key ideas and linked chapters, and save it to the user's Pod TLDR library. Use whenever the user pastes a YouTube link (youtube.com/watch, youtu.be, /shorts/, /live/, /embed/) or a bare 11-character video ID and wants a summary, highlights, takeaways, notes, or a TL;DR of the video.
 ---
 
 # YouTube video summary
@@ -14,7 +14,7 @@ Transcripts are always fetched here, on the user's machine. Run the bundled
 script (it handles every YouTube URL form and bare IDs):
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/skills/yt-summary/scripts/fetch_transcript.py" "<url>"
+python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" "<url>"
 ```
 
 Options: `--lang en,es` to prefer languages (default `en`, then anything available).
@@ -84,9 +84,9 @@ chapter time to `https://youtu.be/<id>?t=<seconds>`:
 
 If the Pod TLDR tools are in the session (see `pod-tldr.md`), call
 `save_summary` with `item` set to `https://www.youtube.com/watch?v=<id>`, the
-`summary` object and `origin: "skill:yt-summary"`. Then say in one line that
+`summary` object and `origin: "skill:summarize"`. Then say in one line that
 it is in the library. If `get_settings` has a `page_url`, give that link.
 
-If the tools are not in the session, say in one line: "Not saved: the Pod
-TLDR connector isn't set up. Run /yt-setup to add it." Do not try another way
+If the tools are not in the session, say in one line: "Not saved: Pod TLDR isn't
+connected. Run /library-setup to connect it." Do not try another way
 to save.

@@ -1,35 +1,34 @@
-# YouTube Summarizer — Claude Code plugin
+# Pod TLDR
 
-Paste a YouTube URL and get a bottom line, ranked key ideas and timestamped chapters (linked to the moment in the video), built from the video's transcript and kept in your Pod TLDR library.
+Paste a YouTube URL and get a bottom line, ranked key ideas and timestamped chapters (linked to the moment in the video), built from the video's transcript and kept in your Pod TLDR library. Pod TLDR is a plugin for Claude, a small server that keeps your queue and library, and a library page in claude.ai.
 
 ## Install
 
+In claude.ai or the Claude desktop app, open **Customize**, then **Plugins**, choose **Add**, then **Add marketplace**, and enter `PodTLDR/podtldr-app`. Install **pod-tldr**, then on its page, under **Connectors**, connect **Pod TLDR** and sign in. The plugin and its connector then follow your Claude account to chat on the web, desktop and mobile, your library page, and Claude Code.
+
+To install it in Claude Code only:
+
 ```
 /plugin marketplace add PodTLDR/podtldr-app
-/plugin install youtube-summarizer@youtube-tools
+/plugin install pod-tldr@pod-tldr
 ```
 
-From a local clone, use the clone's path instead: `/plugin marketplace add ./podtldr-app`.
-
-Fetching transcripts needs one of these:
-
-- [`uv`](https://docs.astral.sh/uv/) on your PATH (recommended). The script then installs `youtube-transcript-api` by itself on its first run.
-- `youtube-transcript-api` importable by `python3`: `python3 -m pip install --user youtube-transcript-api`. Some systems block this install; use uv there.
-- `yt-dlp` on your PATH, as a fallback.
+and sign in with `/mcp` (choose `plugin:pod-tldr:Pod TLDR`). That install stays on your computer, so for the library page also install the plugin in claude.ai, or add a custom connector there named exactly `Pod TLDR` with the address `https://mcp.podtldr.app/mcp`.
 
 ## Set up and use
 
-The queue and the summary library live on the Pod TLDR server (`https://mcp.podtldr.app/mcp`). Add it in claude.ai as a custom connector named exactly `Pod TLDR`, start a new Claude Code session, then run `/yt-setup`. It publishes your own library page and saves its link.
+Run `/library-setup` in Claude Code. It checks that Pod TLDR is connected, publishes your own library page and saves its link. Transcripts are fetched on your own computer (YouTube blocks cloud servers), so summarizing runs in Claude Code; see the [plugin README](plugins/pod-tldr/README.md) for what that needs.
 
-- `/yt-summary <link>`, or paste a YouTube link and ask for a summary: summarizes the video and saves it to your library.
-- Paste links on the library page to queue them, then run `/yt-queue` in Claude Code (or let `/yt-setup` schedule it) to summarize the queue, up to 5 videos per run. Transcripts are fetched on your own computer.
-- `/yt-migrate` copies the summaries from an old summary page into the library.
+Upgrading from 0.3: the plugin was `youtube-summarizer` in the `youtube-tools` marketplace. Uninstall it, remove that marketplace, and install `pod-tldr` as above. The plugin README has the commands.
 
-Details are in the [plugin README](plugins/youtube-summarizer/README.md).
+- `/summarize <link>`, or paste a YouTube link and ask for a summary: summarizes the video and saves it to your library.
+- Paste links on the library page to queue them, then run `/run-queue` in Claude Code (or let `/library-setup` schedule it) to summarize the queue, up to 5 videos per run. Transcripts are fetched on your own computer.
+
+Details are in the [plugin README](plugins/pod-tldr/README.md).
 
 ## Server
 
-The server is in [`server/`](server/README.md) and its database in `supabase/`. The plugin skills and the library page both use it through the Pod TLDR connector.
+The server is in [`server/`](server/README.md) and its database in `supabase/`. The plugin brings it as a server named `Pod TLDR`: a connector on your claude.ai account when the plugin is installed there, or a Claude Code entry. The library page reaches it through the claude.ai connector named `Pod TLDR`.
 
 ## Contributing
 

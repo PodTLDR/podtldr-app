@@ -11,9 +11,9 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PLUGIN = ROOT / "plugins" / "youtube-summarizer"
+PLUGIN = ROOT / "plugins" / "pod-tldr"
 PAGE = PLUGIN / "page" / "index.html"
-SETUP = PLUGIN / "skills" / "yt-setup" / "SKILL.md"
+SETUP = PLUGIN / "skills" / "library-setup" / "SKILL.md"
 SERVER_APP = ROOT / "server" / "src" / "summarizer_mcp" / "app.py"
 
 
@@ -59,9 +59,12 @@ def test_declared_tools_exist_on_the_server():
     assert declared <= tools, f"not server tools: {sorted(declared - tools)}"
 
 
-def test_page_uses_the_connector_name_the_setup_skill_tells_users_to_type():
+def test_page_uses_the_connector_name_the_plugin_and_setup_give():
     assert 'var SERVER = "Pod TLDR";' in page_script()
-    assert "Name: `Pod TLDR`" in SETUP.read_text(encoding="utf-8")
+    setup = re.sub(r"[\s>]+", " ", SETUP.read_text(encoding="utf-8"))
+    assert "named exactly `Pod TLDR`" in setup
+    servers = json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))
+    assert list(servers["mcpServers"]) == ["Pod TLDR"]
 
 
 def test_page_has_no_artifact_store_or_cloud_trigger():

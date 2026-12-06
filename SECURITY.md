@@ -16,7 +16,7 @@ In scope:
 
 - `server/`: authentication, the consent page, Host checks, and anything that lets one user read or change another user's queue, library or settings.
 - `supabase/migrations/`: row-level security and the database functions. A signed-in user's token reaches the database directly, so a policy gap is a vulnerability even when the server never calls the affected table.
-- `plugins/youtube-summarizer/`: anything that makes the plugin run commands or write files it should not.
+- `plugins/pod-tldr/`: anything that makes the plugin run commands or write files it should not.
 
 Out of scope:
 

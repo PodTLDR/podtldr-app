@@ -8,8 +8,8 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Re
 
 | Path | What it is |
 |---|---|
-| `plugins/youtube-summarizer/` | The Claude Code plugin: the `yt-summary`, `yt-queue`, `yt-setup` and `yt-migrate` skills, the transcript script and the library page (`page/index.html`) |
-| `summary-page/` | A link to the library page in the plugin, which `/yt-setup` publishes as a claude.ai artifact |
+| `plugins/pod-tldr/` | The Claude Code plugin: the `summarize`, `run-queue` and `library-setup` skills, the transcript script and the library page (`page/index.html`) |
+| `summary-page/` | A link to the library page in the plugin, which `/library-setup` publishes as a claude.ai artifact |
 | `server/` | The remote MCP server (Python, FastMCP). See [server/README.md](server/README.md) |
 | `supabase/` | The server's database: local stack config and migrations |
 
@@ -28,7 +28,7 @@ uvx pre-commit install          # runs ruff, gitleaks and file checks on every c
 cd server && uv sync            # server dependencies, including dev tools
 ```
 
-To try the plugin from your clone, run `/plugin marketplace add ./podtldr-app` in Claude Code, then `/plugin install youtube-summarizer@youtube-tools`.
+To try the plugin from your clone, run `/plugin marketplace add ./podtldr-app` in Claude Code, then `/plugin install pod-tldr@pod-tldr`.
 
 ## Checks
 

@@ -86,7 +86,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
-      # The migration script and the page/setup-skill/server tool-name checks need nothing but pytest.
+      # The page/setup-skill/server tool-name checks need nothing but pytest.
       - run: uv run --no-project --with pytest==9.2.0 pytest tests/plugin
 
   image:

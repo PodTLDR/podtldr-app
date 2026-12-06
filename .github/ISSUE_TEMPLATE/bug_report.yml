@@ -11,7 +11,7 @@ body:
     attributes:
       label: Component
       options:
-        - Claude Code plugin (/yt-summary, /yt-queue, /yt-setup, /yt-migrate)
+        - Claude Code plugin (/summarize, /run-queue, /library-setup)
         - Library page
         - MCP server
         - Database / migrations
@@ -30,7 +30,7 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Run `/yt-summary https://www.youtube.com/watch?v=...`
+        1. Run `/summarize https://www.youtube.com/watch?v=...`
         2. ...
     validations:
       required: true

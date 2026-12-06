@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>YouTube Summary Library</title>
+<title>Pod TLDR Library</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -198,12 +198,12 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
 <body>
 <div class="app">
   <header class="top">
-    <h1 id="home-title">YouTube Summary Library</h1>
+    <h1 id="home-title">Pod TLDR Library</h1>
     <details class="menu" id="menu">
       <summary class="btn ghost" aria-label="Settings">Settings</summary>
       <div class="menu-pop">
-        <p class="menu-note">Links you add wait in the queue until <code>/yt-queue</code> runs in Claude Code on your computer. It reads each transcript there and saves the summary here.</p>
-        <button class="btn small" type="button" id="copy-cmd">Copy /yt-queue</button>
+        <p class="menu-note">Links you add wait in the queue until <code>/run-queue</code> runs in Claude Code on your computer. It reads each transcript there and saves the summary here.</p>
+        <button class="btn small" type="button" id="copy-cmd">Copy /run-queue</button>
         <button class="linkish" type="button" id="open-paste">Paste a transcript instead</button>
       </div>
     </details>
@@ -213,7 +213,7 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
   <div id="view-lib">
     <form class="addbar" id="add-form" novalidate>
       <div class="add">
-        <input type="url" id="link" placeholder="Paste a YouTube link" autocomplete="off" spellcheck="false" aria-label="YouTube link">
+        <input type="url" id="link" placeholder="Paste a video link" autocomplete="off" spellcheck="false" aria-label="Video link">
         <button class="btn primary" type="submit" id="go">Summarize</button>
       </div>
       <p class="status" id="status" role="status" aria-live="polite"></p>
@@ -243,7 +243,7 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
 
     <section class="sec" id="queue-sec" hidden aria-label="In progress">
       <div class="sec-head"><h2 id="queue-h">In progress</h2></div>
-      <p class="count" id="queue-hint" style="font-family:var(--font-body)" hidden>Waiting links are summarized the next time <code>/yt-queue</code> runs in Claude Code on your computer.</p>
+      <p class="count" id="queue-hint" style="font-family:var(--font-body)" hidden>Waiting links are summarized the next time <code>/run-queue</code> runs in Claude Code on your computer.</p>
       <div id="queue" style="display:flex;flex-direction:column;gap:8px"></div>
     </section>
 
@@ -273,7 +273,7 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
   "use strict";
 
   // The page owns no data. The queue and library live on the Pod TLDR server, reached through the
-  // viewer's claude.ai connector of this exact name. Summaries are written by /yt-queue in Claude Code
+  // viewer's claude.ai connector of this exact name. Summaries are written by /run-queue in Claude Code
   // on the viewer's computer, which fetches the transcripts.
   var SERVER = "Pod TLDR";
   var CONNECTOR_URL = "https://mcp.podtldr.app/mcp";
@@ -529,7 +529,7 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
       itemId: str(it.item_id, 64), videoId: it.platform_id, url: watchUrl(it.platform_id),
       title: str(it.title, 160) || "Untitled video", source: str(it.creator, 160),
       createdAt: str(r.summarized_at, 40), rating: RATINGS[r.rating] ? r.rating : "",
-      bottomLine: str(r.bottom_line, 1800), shared: r.summary_source === "shared"
+      bottomLine: str(r.bottom_line, 1800)
     };
   }
 
@@ -687,14 +687,14 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     if (code === "tool_error" && e.message) return str(e.message, 300);
     if (code === "server_unavailable" || code === "upstream_error") return "Pod TLDR isn't answering right now. Try again in a minute.";
     if (code === "approval_required" || code === "not_in_manifest") return "This page needs your permission to use Pod TLDR.";
-    if (code === "needs_reauth") return "Your Pod TLDR sign-in has expired. Reconnect it in claude.ai Settings, Connectors.";
-    if (code === "server_not_connected") return "The Pod TLDR connector isn't added to your claude.ai account.";
+    if (code === "needs_reauth") return "Your Pod TLDR sign-in has expired. Reconnect Pod TLDR in claude.ai, on the pod-tldr plugin's page or in Settings, Connectors.";
+    if (code === "server_not_connected") return "Pod TLDR isn't connected to your claude.ai account.";
     return fallback;
   }
 
   var OUTCOME = {
-    queued: "Added. It's summarized the next time /yt-queue runs in Claude Code on your computer.",
-    requeued: "Added again. It's summarized the next time /yt-queue runs in Claude Code on your computer.",
+    queued: "Added. It's summarized the next time /run-queue runs in Claude Code on your computer.",
+    requeued: "Added again. It's summarized the next time /run-queue runs in Claude Code on your computer.",
     already_queued: "That link is already in the queue.",
     already_processing: "That link is being summarized right now."
   };
@@ -709,9 +709,9 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
       linkEl.value = "";
       renderDup();
       refresh("list_queue");
-      if (p.outcome === "reused" || p.outcome === "already_done") {
+      if (p.outcome === "already_done") {
         refresh("list_library");
-        setStatus(p.outcome === "reused" ? "Someone already summarized this video, so it's in your library now." : "That video is already summarized.");
+        setStatus("That video is already summarized.");
       } else setStatus(OUTCOME[p.outcome] || OUTCOME.queued);
     } catch (e) {
       setStatus(errorText(e, "The link couldn't be added. Try again."), true);
@@ -719,7 +719,7 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
   }
 
   async function retry(q) {
-    try { await call("enqueue", { link: q.url, origin: "page" }); refresh("list_queue"); toast("Queued again. /yt-queue picks it up on its next run."); }
+    try { await call("enqueue", { link: q.url, origin: "page" }); refresh("list_queue"); toast("Queued again. /run-queue picks it up on its next run."); }
     catch (e) { toast(errorText(e, "Couldn't retry. Try again.")); }
   }
 
@@ -825,11 +825,11 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
       if (state.stale) box.replaceChildren(h("span", { text: "Pod TLDR isn't answering right now. What you see may be out of date; it refreshes on its own." }));
       return;
     }
-    var addText = "In claude.ai, open Settings, then Connectors, and add a custom connector named exactly “" + SERVER + "” with the address " + CONNECTOR_URL + ". Then reload this page.";
+    var addText = "In claude.ai, open Customize, then Plugins, install the pod-tldr plugin and connect Pod TLDR on its page. Or add a custom connector in Settings, Connectors named exactly “" + SERVER + "” with the address " + CONNECTOR_URL + ". Then reload this page.";
     switch (c.code) {
       case "no_mcp": kids.push("This view can't reach Pod TLDR. Open the page in claude.ai to see your library."); break;
-      case "server_not_connected": kids.push("This page reads your library through the Pod TLDR connector, which isn't added to your claude.ai account yet. " + addText); break;
-      case "needs_reauth": kids.push("Your Pod TLDR sign-in has expired. Reconnect it in claude.ai Settings, Connectors, then reload this page."); break;
+      case "server_not_connected": kids.push("This page reads your library through Pod TLDR, which isn't connected to your claude.ai account yet. " + addText); break;
+      case "needs_reauth": kids.push("Your Pod TLDR sign-in has expired. Reconnect Pod TLDR in claude.ai, on the pod-tldr plugin's page or in Settings, Connectors, then reload this page."); break;
       case "selection_required": kids.push("You have more than one connector named “" + SERVER + "”. Choose one when claude.ai asks, or rename the extra one, then reload."); break;
       case "approval_required":
         kids.push("This page needs your permission to read your library through Pod TLDR. ");
@@ -858,8 +858,8 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     $("queue-hint").hidden = !waiting;
     box.replaceChildren.apply(box, items.map(function (q) {
       var failed = q.status === "failed", st = q.status === "processing" ? 1 : 0;
-      var label = q.title || (q.videoId ? "youtube.com/watch?v=" + q.videoId : "A link that isn't from YouTube");
-      var nowText = q.status === "processing" ? (q.stalled ? "Stalled; the next /yt-queue run picks it up again" : STAGES[1]) : "Waiting for /yt-queue";
+      var label = q.title || (q.videoId ? "youtube.com/watch?v=" + q.videoId : "A link Pod TLDR can't summarize yet");
+      var nowText = q.status === "processing" ? (q.stalled ? "Stalled; the next /run-queue run picks it up again" : STAGES[1]) : "Waiting for /run-queue";
       var steps = failed ? h("p", { class: "qerr", text: "Couldn't summarize: " + (q.error || "no reason was given") }) :
         h("div", { class: "steps" }, STAGES.map(function (s, i) {
           var bits = [];
@@ -925,7 +925,7 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     var msg = "";
     if (!state.loaded) msg = "Loading your summaries…";
     else if (state.conn || !mcp) msg = all.length ? "" : "Your library shows here once Pod TLDR is connected.";
-    else if (!all.length) msg = "Nothing here yet. Paste a YouTube link above, then run /yt-queue in Claude Code on your computer.";
+    else if (!all.length) msg = "Nothing here yet. Paste a video link above, then run /run-queue in Claude Code on your computer.";
     else if (!list.length) msg = "No summaries match" + (state.nextCursor ? " among the ones loaded. Load more, or clear the search or filters." : ". Clear the search or filters.");
     note.textContent = msg;
     note.hidden = !msg;
@@ -969,7 +969,6 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
           h("div", { class: "dmeta" },
             v.source ? h("span", { text: v.source }) : null,
             v.createdAt ? h("span", { text: "Summarized " + fmtDate(v.createdAt) }) : null,
-            v.shared ? h("span", { text: "From another reader's summary" }) : null,
             h("a", { href: v.url, target: "_blank", rel: "noopener", text: "Watch on YouTube" })))),
       v.unsaved ? h("div", { class: "notice", text: "This summary couldn't be saved to your library. Copy it if you want to keep it." }) : null,
       h("section", { class: "verdict " + (rating || "") },
@@ -1016,7 +1015,7 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     } else {
       if (state.selected) { state.selected = null; }
       $("view-detail").hidden = true; $("view-lib").hidden = false;
-      document.title = "YouTube Summary Library";
+      document.title = "Pod TLDR Library";
     }
   }
 
@@ -1061,7 +1060,7 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
   async function summarizePasted() {
     if (state.busy) return;
     var id = parseVideoId(linkEl.value);
-    if (!id) { setStatus("Add the video's YouTube link in the box above first.", true); linkEl.focus(); return; }
+    if (!id) { setStatus("Add the video's link in the box above first.", true); linkEl.focus(); return; }
     var compact = compactTranscript(transcriptEl.value);
     if (compact.text.length < 200) { setStatus("That transcript is too short to summarize. Paste all of it.", true); transcriptEl.focus(); return; }
     if (!sample) { setStatus(sampleChecked ? ERR.capability_disabled : "Still connecting to Claude. Try again in a few seconds.", true); return; }
@@ -1113,7 +1112,7 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     e.preventDefault();
     if (!$("paste").hidden && transcriptEl.value.trim()) { summarizePasted(); return; }
     var id = parseVideoId(linkEl.value);
-    if (!id) { setStatus(linkEl.value.trim() ? "That doesn't look like a YouTube link." : "Paste a YouTube link first.", true); linkEl.focus(); return; }
+    if (!id) { setStatus(linkEl.value.trim() ? "Pod TLDR can't summarize that link yet. YouTube links work today." : "Paste a video link first.", true); linkEl.focus(); return; }
     var v = findVideo(id);
     if (v) { linkEl.value = ""; renderDup(); openVideo(id); return; }
     if (queued(id)) { setStatus("That link is already in progress."); return; }
@@ -1132,8 +1131,8 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
   $("copy-cmd").addEventListener("click", function () {
     var b = $("copy-cmd"), label = b.textContent;
     var done = function (t) { b.textContent = t; setTimeout(function () { b.textContent = label; }, 1800); };
-    try { navigator.clipboard.writeText("/yt-queue").then(function () { done("Copied"); }, function () { done("Copy blocked: type /yt-queue"); }); }
-    catch (e) { done("Copy blocked: type /yt-queue"); }
+    try { navigator.clipboard.writeText("/run-queue").then(function () { done("Copied"); }, function () { done("Copy blocked: type /run-queue"); }); }
+    catch (e) { done("Copy blocked: type /run-queue"); }
   });
   document.addEventListener("click", function (e) { var m = $("menu"); if (m.open && !m.contains(e.target)) m.open = false; });
   window.addEventListener("hashchange", route);

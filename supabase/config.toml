@@ -43,6 +43,12 @@ enabled = true
 # Auth sends the browser to site_url + authorization_url_path for consent, so
 # site_url must be the MCP server's public address.
 site_url = "env(SUMMARIZER_SITE_URL)"
+# No additional_redirect_urls are needed for MCP sign-in: each OAuth client is
+# checked against the redirect URIs it registered (Claude Code registers
+# http://localhost:<port>/callback). The allow-list only covers redirect_to for
+# Auth's own flows, such as Google sign-in returning to the consent page on
+# site_url's host. (Confirmed on the hosted project on 5 Dec 2026 with a full
+# `claude mcp login` sign-in.)
 jwt_expiry = 3600
 # ES256 key made by `supabase gen signing-key`; untracked.
 signing_keys_path = "./signing_keys.json"

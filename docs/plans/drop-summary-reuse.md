@@ -33,7 +33,7 @@ What stays shared: the `items` and `item_aliases` rows (platform, id, canonical 
 | Six shared-summary tests | `server/tests/integration/test_tools.py` from line 715 |
 | Sharing sections | `server/README.md`, `SECURITY.md`, `static/privacy.html`, `static/terms.html` |
 
-The summary page (`summary-page/index.html`) and the `youtube-summarizer` plugin skill never used reuse, so they need no change.
+The summary page (`summary-page/index.html`) and the plugin skill (now `pod-tldr`) never used reuse, so they need no change.
 
 ## Work
 

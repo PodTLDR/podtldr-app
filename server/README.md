@@ -157,6 +157,8 @@ Verified on 4 Dec 2026 against a new hosted project, with this server running on
 
 Then confirm: `https://<ref>.supabase.co/.well-known/oauth-authorization-server/auth/v1` answers 200; an unauthenticated `POST /mcp` answers 401 with a `resource_metadata` address; one client can sign in and call `list_queue`.
 
+**Redirect URLs**: the MCP sign-in needs no entries under **URL Configuration → Redirect URLs**. Each MCP client registers its own return address when it registers (Claude Code: `http://localhost:<port>/callback`; claude.ai: its own callback), and Supabase checks the address against that registration, exactly. The allow-list applies only to the consent page's own Google sign-in, which returns to the Site URL's host and so is allowed already. Checked on 5 Dec 2026: a client registered with a localhost callback was sent straight to `/oauth/consent`, and Claude Code 2.1.336 (`claude mcp login`) reached the consent page against `mcp.podtldr.app`; the same day a full `claude mcp login` sign-in completed and the client called the tools, with no allow-list entries.
+
 ## Layout
 
 ```

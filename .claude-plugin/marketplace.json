@@ -1,14 +1,15 @@
 {
-  "name": "youtube-tools",
+  "name": "pod-tldr",
   "owner": {
     "name": "PodTLDR"
   },
   "plugins": [
     {
-      "name": "youtube-summarizer",
-      "source": "./plugins/youtube-summarizer",
+      "name": "pod-tldr",
+      "displayName": "Pod TL;DR",
+      "source": "./plugins/pod-tldr",
       "description": "Paste a YouTube URL and get highlights and key takeaways."
     }
   ],
-  "description": "Tools for working with YouTube videos in Claude Code."
+  "description": "Pod TLDR: summarize YouTube videos into your own library, from Claude."
 }
