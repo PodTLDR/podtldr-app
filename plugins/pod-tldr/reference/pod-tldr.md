@@ -69,7 +69,7 @@ cut, not rejected.
 | `verdict` | Who it is for and what to keep in mind, one to three sentences (up to 1200) |
 | `flags` | Up to 8 cautions the video does not say about itself: a title that does not match, repeated or out-of-order parts, dated material, heavy promotion. Often empty. |
 | `keyIdeas` | 4 to 8 objects `{"idea": "...", "detail": "..."}`, most important first. `idea` is a short label (up to 160); `detail` is one or two concrete sentences (up to 700). |
-| `timeline` | 5 to 12 objects `{"time": "9:14", "topic": "..."}` in order, covering the whole video. `time` is `M:SS` or `H:MM:SS` from the transcript line. |
+| `timeline` | 5 to 12 objects `{"time": "9:14", "topic": "..."}` in order, covering the whole video (up to 20 for a video over two hours). `time` is `M:SS` or `H:MM:SS` from the transcript line. |
 
 Leave out `summaryLanguage`: the server fills it from the user's
 `summary_language` setting. Write the summary text in that language (read it

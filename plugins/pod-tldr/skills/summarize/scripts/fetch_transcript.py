@@ -197,8 +197,9 @@ def main():
     ap.add_argument(
         "--max-chars",
         type=int,
-        default=60000,
-        help="above this, write the transcript to a file instead of stdout",
+        default=25000,
+        help="above this, write the transcript to a file instead of stdout "
+        "(kept under the shell tool's output limit so stdout is never cut)",
     )
     a = ap.parse_args()
 
@@ -250,7 +251,9 @@ def main():
             f"Transcript is long ({len(text):,} chars, {len(body)} lines); "
             f"saved to: {path}"
         )
-        print("Read it in chunks and summarize section by section.")
+        print(
+            "Read it in parts of 150 lines and follow the skill's long-transcript steps."
+        )
     else:
         sys.stdout.write(text)
 

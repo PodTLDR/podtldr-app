@@ -40,8 +40,30 @@ do not force it with `--break-system-packages`. Tell the user to install `uv`
 **If the video has no captions** or is private/age-restricted, tell the user
 plainly. Do not invent a summary from the title alone.
 
-For very long transcripts the output is saved to a file; read it in chunks
-and summarize each part before combining.
+### Long transcripts
+
+Over 25,000 characters (roughly 25 minutes of talk), the script prints only
+the header and saves the transcript to a file, giving its path and line count.
+Read that file with the Read tool in parts of 150 lines (about an hour of
+video each), in order.
+
+- **Up to 300 lines:** read both parts, then write the summary as usual.
+- **Over 300 lines:** after each part, and before reading the next, write short
+  notes on that part (at most about 2,000 characters):
+  - its time range (first and last markers);
+  - 2 to 5 `{time, topic}` timeline candidates, using markers from the part;
+  - the ideas it covers, with the concrete tools, methods, numbers or examples
+    behind each;
+  - anything that belongs in `flags` (repeated or out-of-order sections,
+    sales pitches, claims that look wrong);
+  - whether it continues something left unfinished in the previous part.
+
+  Then write the summary from the notes, going back to the file for exact
+  details. Spread timeline rows across all parts in proportion to their
+  length, and draw key ideas from the whole video, not just its start and end.
+
+The notes keep the middle of a long video from getting less weight than its
+start and end.
 
 ## 2. Write the summary
 
