@@ -106,9 +106,11 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .sec-head h2 { font-size: 0.95rem; color: var(--muted); font-weight: 600; }
 
-/* Video tile (no remote images allowed, so a drawn tile stands in for the thumbnail) */
+/* Video tile: YouTube's own thumbnail, derived from the video ID. The drawn tile underneath
+   shows for other links, and when the image can't load. */
 .tile { flex: none; width: 64px; aspect-ratio: 16 / 9; border-radius: 8px; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 0.85rem; letter-spacing: 0.02em; position: relative; overflow: hidden; }
-.tile::after { content: ""; position: absolute; right: 5px; bottom: 5px; border-left: 7px solid rgba(255,255,255,0.85); border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; }
+.tile::after { content: ""; position: absolute; right: 5px; bottom: 5px; border-left: 7px solid rgba(255,255,255,0.85); border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; z-index: 1; filter: drop-shadow(0 0 2px rgba(0,0,0,0.6)); }
+.tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .tile.big { width: 132px; font-size: 1.3rem; border-radius: 10px; }
 .tile.big::after { right: 9px; bottom: 9px; border-left-width: 12px; border-top-width: 8px; border-bottom-width: 8px; }
 
@@ -486,7 +488,14 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     var key = v.source || v.title || v.videoId, hue = hashHue(key);
     return h("span", { class: "tile" + (big ? " big" : ""), "aria-hidden": "true",
       style: "background:linear-gradient(135deg,hsl(" + hue + " 45% 36%),hsl(" + ((hue + 40) % 360) + " 50% 24%))" },
-      initials(v.source || v.title) || "▶");
+      initials(v.source || v.title) || "▶", thumb(v.videoId));
+  }
+
+  // YouTube serves every video's thumbnail at a fixed address built from its ID; mqdefault is 16:9.
+  function thumb(id) {
+    if (!/^[\w-]{11}$/.test(id || "")) return null;
+    return h("img", { src: "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg", alt: "", loading: "lazy",
+      decoding: "async", referrerpolicy: "no-referrer", onerror: function () { this.remove(); } });
   }
 
   function badge(r, lg) { return r ? h("span", { class: "badge " + r + (lg ? " lg" : ""), text: RATINGS[r] }) : null; }
