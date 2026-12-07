@@ -9,7 +9,7 @@ Changes in the 2026-12-08 review:
 - Headline: option 1 only. Options 2 and 3 promised podcasts or leaned on clickbait.
 - The watch / skim / skip verdict is featured. Every summary has one, and it is the "Read, then decide" payoff.
 - The hero rotates three sample summaries (HTML/CSS, generic made-up channels), one per verdict. The first shows a clickbait title struck through, then what Pod TLDR says it's really about; the other two have plain titles. "See a sample summary" scrolls to them.
-- The hero says it's free, in one line under the subheadline: "**Free.** It runs on your own Claude plan, so there's nothing extra to pay." Pod TLDR charges nothing; the summaries use the user's own Claude plan.
+- Under the headline there is no blurb, just two highlights: it's free (it runs on the user's own Claude plan; Pod TLDR charges nothing) and it works inside Claude.
 - Page order: hero, How it works, Install, the problem, Who it's for, then Why Pod TLDR last.
 - "No new subscription" applies to YouTube only. Podcast episodes without a feed transcript will need the user's own speech-to-text key, so the page doesn't claim it for podcasts.
 - "Works wherever you use Claude" became "claude.ai, the desktop app and Claude Code", with the exact install steps.
@@ -25,11 +25,12 @@ The name is **Pod TLDR**, exactly as on the consent page and the Google sign-in 
 
 Rejected: "Three hours of podcast. Three minutes to the point." (podcasts aren't shipped) and "Skip the clickbait. Keep the ideas." (leans on clickbait).
 
-## Subheadline
+## Under the headline
 
-Pod TLDR turns long YouTube videos into a verdict, a bottom line, the key ideas ranked, and chapters that jump to the exact moment, right inside Claude.
+No subheadline paragraph. Two highlights with check marks:
 
-**Free.** It runs on your own Claude plan, so there's nothing extra to pay.
+- **Free.** It runs on your own Claude plan.
+- **Works inside Claude.** claude.ai, the desktop app or Claude Code, with no new app to learn.
 
 ---
 
