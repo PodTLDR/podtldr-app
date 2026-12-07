@@ -384,7 +384,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
 
   var state = { saved: [], extra: [], nextCursor: null, total: 0, queue: [], session: {}, summaries: {},
     loaded: false, queueLoaded: false, conn: null, stale: false, selected: null, busy: false,
-    hiddenIds: {}, knownIds: null, filter: { q: "", chan: "", topic: "" }, tab: "all", layout: "list", order: [],
+    hiddenIds: {}, knownIds: null, filter: { q: "", chan: "", topic: "" }, tab: "all", layout: "list", order: [], navOrder: [],
     topicView: null };   // with a topic chosen: the server's list of entries with that tag
   var mcp = null, sample = null, sampleChecked = false, ctl = null, watching = false;
   // room: only for "Summarize now", which hands a run_queue request to the viewer's own Claude
@@ -667,17 +667,23 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
   })();
   function saveSeen() { try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch (e) { /* in memory only */ } }
   saveSeen();
-  function isNew(v) { return !seen.ids[v.videoId] && String(v.createdAt || "") > seen.since; }
-  function markSeen(id) { if (!seen.ids[id]) { seen.ids[id] = 1; saveSeen(); } }
+  // ids maps a video to the summary time that was opened, so "Summarize again" makes it New again.
+  // (A value of 1 is from before that and counts as opened for any summary time.)
+  function isNew(v) {
+    var at = String(v.createdAt || ""), was = seen.ids[v.videoId];
+    return at > seen.since && was !== 1 && was !== at;
+  }
+  // Only summaries that can be New are recorded, so the record stays small.
+  function markSeen(v) { if (isNew(v)) { seen.ids[v.videoId] = String(v.createdAt); saveSeen(); } }
 
   // Library groups by when each summary was written, in the viewer's own day.
   var GROUPS = ["Today", "Yesterday", "This week", "Earlier"];
   function groupOf(iso) {
-    var t = Date.parse(iso), now = new Date(), start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    var t = Date.parse(iso), n = new Date(), y = n.getFullYear(), m = n.getMonth(), d = n.getDate();
     if (isNaN(t)) return "Earlier";
-    if (t >= start) return "Today";
-    if (t >= start - 864e5) return "Yesterday";
-    if (t >= start - 6 * 864e5) return "This week";
+    if (t >= new Date(y, m, d).getTime()) return "Today";
+    if (t >= new Date(y, m, d - 1).getTime()) return "Yesterday";
+    if (t >= new Date(y, m, d - 6).getTime()) return "This week";
     return "Earlier";
   }
 
@@ -1287,9 +1293,11 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     } catch (e) { toast(errorText(e, "Couldn't queue it again. Try again.")); }
   }
 
-  // Previous and next follow the library as last shown, so the tab and filters carry over.
+  // Previous and next follow the library as it was shown when the summary was opened, so the
+  // tab and filters carry over, even after opening drops it from the New tab.
   function neighbours(id) {
-    var ids = state.order.indexOf(id) >= 0 ? state.order : allVideos().map(function (x) { return x.videoId; });
+    var ids = state.navOrder.indexOf(id) >= 0 ? state.navOrder : state.order.indexOf(id) >= 0 ? state.order :
+      allVideos().map(function (x) { return x.videoId; });
     var i = ids.indexOf(id);
     return { prev: i > 0 ? findVideo(ids[i - 1]) : null, next: i >= 0 && i < ids.length - 1 ? findVideo(ids[i + 1]) : null };
   }
@@ -1409,15 +1417,17 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     if (location.hash !== target) location.hash = target; else route();
   }
 
-  function goLibrary() { if (/^#v-/.test(location.hash)) location.hash = ""; else route(); }
+  // route() now, not on hashchange, so callers can scroll the library straight away.
+  function goLibrary() { if (/^#v-/.test(location.hash)) location.hash = ""; route(); }
 
   function route() {
     var id = idFromHash(), v = id ? findVideo(id) : null;
     if (id === undefined && !state.loaded) return;   // wait for data before deciding
     if (v) {
+      if ($("view-detail").hidden) state.navOrder = state.order.slice();   // opened from the library
       if (state.selected !== id || $("view-detail").hidden) { renderDetail(v); window.scrollTo(0, 0); loadSummary(v); }
       state.selected = id;
-      markSeen(id);
+      markSeen(v);
       $("dbar-title").textContent = v.title;
       $("dbar-watch").href = v.url;
       $("view-lib").hidden = true; $("view-detail").hidden = false;
@@ -1548,6 +1558,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     var t = e.target, tag = t && t.tagName;
     if (e.metaKey || e.ctrlKey || e.altKey || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable)) return;
     var inDetail = !$("view-detail").hidden;
+    if (e.key === "Escape" && $("menu").open) { $("menu").open = false; $("menu").querySelector("summary").focus(); return; }
     if (e.key === "/" && !inDetail && !$("tools").hidden) { e.preventDefault(); $("q").focus(); }
     else if (inDetail && (e.key === "j" || e.key === "k") && state.selected) {
       var nb = neighbours(state.selected), x = e.key === "j" ? nb.next : nb.prev;
