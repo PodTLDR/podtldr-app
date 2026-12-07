@@ -646,11 +646,12 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
       initials(v.source || v.title) || "\u25b6", thumb(v, size === "full"));
   }
 
-  // The server's thumbnail_url first (any platform), then the YouTube address built from the ID
-  // (YouTube serves every video's thumbnail there; mqdefault is 16:9), else none and the drawn tile shows.
+  // YouTube serves every video's thumbnail at an address built from its ID: mqdefault (320px, 16:9)
+  // and hqdefault (480px). Large tiles (grid cards, the summary's poster) take hqdefault from the ID;
+  // otherwise the server's thumbnail_url (any platform) first, then mqdefault, else the drawn tile.
   function thumb(v, large) {
-    var src = thumbUrl(v.thumbUrl);
-    if (!src && /^[\w-]{11}$/.test(v.videoId || "")) src = "https://i.ytimg.com/vi/" + v.videoId + "/" + (large ? "hqdefault" : "mqdefault") + ".jpg";
+    var yt = /^[\w-]{11}$/.test(v.videoId || "") ? "https://i.ytimg.com/vi/" + v.videoId + "/" : "";
+    var src = large && yt ? yt + "hqdefault.jpg" : thumbUrl(v.thumbUrl) || (yt && yt + "mqdefault.jpg");
     if (!src) return null;
     return h("img", { src: src, alt: "", loading: "lazy",
       decoding: "async", referrerpolicy: "no-referrer", onerror: function () { this.remove(); } });
