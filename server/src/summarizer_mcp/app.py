@@ -123,7 +123,12 @@ DEFAULT_SUMMARY_LANGUAGE = "en"
 STATIC = {
     "consent.css": "text/css; charset=utf-8",
     "consent.js": "text/javascript; charset=utf-8",
+    # The logo from design/logo.svg, kept identical by tests/unit/test_policy_pages.py.
+    "favicon.svg": "image/svg+xml",
     "vendor/supabase-js-2.120.0.umd.js": "text/javascript; charset=utf-8",
+    # Geist and Geist Mono (SIL Open Font License, vendor/geist.LICENSE), Latin, variable weight.
+    "vendor/geist-5.3.0-latin-wght.woff2": "font/woff2",
+    "vendor/geist-mono-5.3.0-latin-wght.woff2": "font/woff2",
 }
 
 
@@ -918,7 +923,7 @@ def create_server(
     # ---------------------------------------------------------------- pages
 
     csp = (
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; "
         f"connect-src {settings.supabase_origin}; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
     )
     page_headers = {
@@ -1006,6 +1011,20 @@ def create_server(
         if pending is None:
             return unauthorized
         return JSONResponse({"pending": pending}, headers=watch_headers)
+
+    # Browsers ask for /favicon.ico on their own; pages link favicon.svg too.
+    favicon_ico = _static("favicon.ico")
+
+    @mcp.custom_route("/favicon.ico", methods=["GET"])
+    async def favicon(request: Request) -> Response:
+        return Response(
+            favicon_ico,
+            media_type="image/x-icon",
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "public, max-age=86400",
+            },
+        )
 
     @mcp.custom_route("/health", methods=["GET"])
     async def health(request: Request) -> JSONResponse:

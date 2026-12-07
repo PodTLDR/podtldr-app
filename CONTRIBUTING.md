@@ -9,6 +9,7 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Re
 | Path | What it is |
 |---|---|
 | `plugins/pod-tldr/` | The Claude Code plugin: the `summarize`, `run-queue` and `library-setup` skills, the transcript script, the queue watcher (`watcher/pod_tldr_watch.py`) and the library page (`page/index.html`) |
+| `design/` | The design system: color and font tokens (`tokens.css`), the logo, and the rules every page follows (`README.md`) |
 | `summary-page/` | A link to the library page in the plugin, which `/library-setup` publishes as a claude.ai artifact |
 | `server/` | The remote MCP server (Python, FastMCP). See [server/README.md](server/README.md) |
 | `supabase/` | The server's database: local stack config and migrations |
