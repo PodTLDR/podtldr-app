@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugins" / "pod-tldr"
@@ -133,3 +137,44 @@ def test_reinstall_revokes_the_earlier_token_only_after_a_good_install():
     mentions = [m.start() for m in re.finditer(r"[Rr]evoke the earlier token", step)]
     assert mentions and all(i > act for i in mentions)
     assert "Revoke only the new token" in step or "revoke only the new token" in step
+
+
+def _function(js: str, name: str) -> str:
+    start = js.index(f"async function {name}(")
+    return js[start : js.index("\n  }\n", start) + 4]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_enqueue_link_says_whether_the_link_was_queued():
+    """The feed picker shows "Added" only on success, so enqueueLink must report failure."""
+    fn = _function(page_script(), "enqueueLink")
+    harness = (
+        "var mcp = {}, state = {}, linkEl = {}, OUTCOME = {queued: 'q'}, els = {};\n"
+        "function $(id) { return els[id] = els[id] || {}; }\n"
+        "function setStatus() {} function openPaste() {} function renderDup() {}\n"
+        "function refresh() {} function errorText(e, d) { return d; }\n"
+        "var fail = false;\n"
+        "async function call() { if (fail) throw new Error('no'); return {outcome: 'queued'}; }\n"
+        + fn
+        + "\n(async function () {\n"
+        "  var ok = await enqueueLink('https://f.example/x.xml#guid=1', false, null);\n"
+        "  fail = true;\n"
+        "  var bad = await enqueueLink('https://f.example/x.xml#guid=1', false, null);\n"
+        "  state.conn = 'down';\n"
+        "  var offline = await enqueueLink('https://f.example/x.xml#guid=1', false, null);\n"
+        "  console.log(JSON.stringify([ok, bad, offline, els.go.disabled]));\n"
+        "})();\n"
+    )
+    out = subprocess.run(
+        ["node", "-e", harness], capture_output=True, text=True, timeout=30
+    )
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [True, False, False, False]
+
+
+def test_feed_picker_marks_added_only_on_success():
+    js = page_script()
+    picker = js[js.index("async function openFeed(") :]
+    picker = picker[: picker.index("\n  }\n")]
+    assert 'if (ok) b.textContent = "Added"' in picker
+    assert "b.disabled = false" in picker

@@ -72,10 +72,11 @@ async def test_episode_is_queued_claimed_and_saved(new_user, tag):
     assert item["published_at"].startswith("2025-12-01T10:00:00")
     assert item["source_category"] == "Technology"
 
-    # The audio file link names the same episode.
+    # The audio file link is its own item: a feed's enclosure is not trusted as an alias.
     again = await user.call("enqueue", link=f"https://cdn.podcast.example/{tag}-1.mp3")
-    assert again["outcome"] == "already_queued"
-    assert again["entry"]["item"]["item_id"] == item["item_id"]
+    assert again["outcome"] == "queued"
+    assert again["entry"]["item"]["item_id"] != item["item_id"]
+    await user.call("delete_summary", item=again["entry"]["item"]["item_id"])
 
     claim = (await user.call("claim_next"))["entry"]
     assert claim["item"]["item_id"] == item["item_id"]
@@ -90,14 +91,30 @@ async def test_episode_is_queued_claimed_and_saved(new_user, tag):
     assert (await user.call("claim_next"))["entry"] is None
 
 
-async def test_audio_link_first_then_the_feed_pick_is_one_item(new_user, tag):
+async def test_a_feed_cannot_take_over_another_items_audio_link(new_user, tag):
+    """A feed whose enclosure names an audio file already stored neither joins nor renames it."""
     user = await new_user("audiofirst")
     audio_link = f"https://cdn.podcast.example/{tag}-2.mp3"
     audio = await user.call("enqueue", link=audio_link)
-    assert audio["entry"]["item"]["platform_id"] == audio_link
+    audio_item = audio["entry"]["item"]
+    assert audio_item["platform_id"] == audio_link
     picked = await user.call("enqueue", link=f"{feed_url(tag)}#guid={tag}-2")
-    assert picked["entry"]["item"]["item_id"] == audio["entry"]["item"]["item_id"]
-    assert picked["outcome"] == "already_queued"
+    assert picked["outcome"] == "queued"
+    assert picked["entry"]["item"]["item_id"] != audio_item["item_id"]
+    again = await user.call("resolve_link", link=audio_link)
+    assert again["item"]["item_id"] == audio_item["item_id"]
+    assert again["item"]["title"] == audio_item["title"]
+    assert again["item"]["creator"] == audio_item["creator"]
+
+
+async def test_a_feed_pick_does_not_claim_its_audio_link(new_user, tag):
+    """Picking from a feed first does not make the feed's item answer for the audio link."""
+    user = await new_user("feedfirst")
+    picked = await user.call("enqueue", link=f"{feed_url(tag)}#guid={tag}-1")
+    other = await new_user("audiolater")
+    audio = await other.call("enqueue", link=f"https://cdn.podcast.example/{tag}-1.mp3")
+    assert audio["entry"]["item"]["item_id"] != picked["entry"]["item"]["item_id"]
+    assert audio["entry"]["item"]["title"] != f"Episode one of {tag}"
 
 
 async def test_unknown_episode_is_refused(alice, tag):

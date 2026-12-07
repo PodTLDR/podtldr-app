@@ -985,11 +985,12 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
 
   function enqueue(id, again) { return enqueueLink(watchUrl(id), again, id); }
 
+  // Resolves true once the server has the link queued (or already has it), false otherwise.
   async function enqueueLink(link, again, id) {
     if (!mcp || state.conn) {
       if (id) { setStatus("Links can't be queued until Pod TLDR is connected. Paste the transcript instead.", true); openPaste(id); }
       else setStatus("Links can't be queued until Pod TLDR is connected.", true);
-      return;
+      return false;
     }
     $("go").disabled = true;
     try {
@@ -1003,8 +1004,10 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
         refresh("list_library");
         setStatus("That " + (id ? "video" : "episode") + " is already summarized.");
       } else setStatus(OUTCOME[p.outcome] || OUTCOME.queued);
+      return true;
     } catch (e) {
       setStatus(errorText(e, "The link couldn't be added. Try again."), true);
+      return false;
     } finally { $("go").disabled = false; }
   }
 
@@ -1031,7 +1034,10 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
           var b = h("button", { class: "btn small primary", type: "button", text: "Summarize" });
           b.addEventListener("click", function () {
             b.disabled = true;
-            enqueueLink(e.link, false, null).then(function () { b.textContent = "Added"; });
+            enqueueLink(e.link, false, null).then(function (ok) {
+              if (ok) b.textContent = "Added";
+              else b.disabled = false; // not queued: leave it ready to try again
+            });
           });
           return h("li", null, h("span", { class: "grow" }, h("span", { class: "clamp2", text: str(e.title, 300) || "Untitled episode" }),
             meta ? h("span", { class: "m", text: meta }) : null), b);

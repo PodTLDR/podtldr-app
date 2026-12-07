@@ -56,9 +56,16 @@ class FakeNet:
         max_bytes=0,
         public_only=True,
         to_file=None,
+        deadline=None,
     ):
         self.calls.append(
-            {"url": url, "data": data, "headers": headers or {}, "public": public_only}
+            {
+                "url": url,
+                "data": data,
+                "headers": headers or {},
+                "public": public_only,
+                "deadline": deadline,
+            }
         )
         route = self.routes.get(url.split("?")[0])
         if route is None:
@@ -177,6 +184,38 @@ def test_episode_links_match_the_server():
     link = fat.episode_link(FEED_URL, "tag:example.com,2025:ep/2")
     assert link == FEED_URL + "#guid=tag:example.com,2025:ep/2"
     assert fat.split_episode_link(link) == (FEED_URL, "tag:example.com,2025:ep/2")
+
+
+def test_a_missing_guid_falls_back_to_the_enclosure_as_the_server_names_it():
+    # The server (feed._http_url) lower-cases the host, drops a default port and keeps
+    # the query; the plugin must build the same guid to find the episode again.
+    xml = feed_xml(audio="https://CDN.Example.com:443/ep1.mp3?src=rss").replace(
+        b"<guid>ep-1</guid>", b""
+    )
+    (ep,) = fat.parse_feed(xml)["episodes"]
+    assert ep["guid"] == "https://cdn.example.com/ep1.mp3?src=rss"
+    assert ep["audio"] == "https://CDN.Example.com:443/ep1.mp3?src=rss"
+    for raw, want in [
+        ("http://Host.example.:80", "http://host.example/"),
+        ("https://h.example:8443/a.mp3#x", "https://h.example:8443/a.mp3#x"),
+        ("https://user:pw@h.example/a.mp3", None),
+        ("ftp://h.example/a.mp3", None),
+        ("https://h.example/a b.mp3", None),
+    ]:
+        assert fat.normalize_link(raw) == want, raw
+
+
+def test_an_episode_without_a_guid_is_found_by_its_server_link(net, capsys):
+    xml = feed_xml(audio="https://CDN.Example.com:443/ep1.mp3").replace(
+        b"<guid>ep-1</guid>", b""
+    )
+    net({FEED_URL: (200, xml)})
+    code, _, err = run(
+        [fat.episode_link(FEED_URL, "https://cdn.example.com/ep1.mp3")], capsys
+    )
+    # Found: it goes on to speech-to-text and stops only for the missing key.
+    assert code == fat.EXIT_NO_KEY, err
+    assert "no episode with guid" not in err
 
 
 def test_private_hosts_are_refused(monkeypatch):
@@ -473,3 +512,129 @@ def test_not_a_link(net, capsys):
     code, _, err = run(["hello"], capsys)
     assert code == 1 and "not a YouTube link or a podcast" in err
     assert fake.calls == []
+
+
+# ------------------------------------------------------------------ the claim's time limit
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def test_every_speech_to_text_request_carries_the_run_deadline(
+    net, capsys, monkeypatch
+):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    clock = Clock()
+    monkeypatch.setattr(fat.time, "monotonic", clock)
+    fake = net(
+        {
+            FEED_URL: (200, feed_xml()),
+            "https://cdn.example.com/ep1.mp3": (200, b"x" * 100),
+            "https://api.groq.com/openai/v1/audio/transcriptions": groq_answer(
+                [{"start": float(i), "text": f"w{i}"} for i in range(5)]
+            ),
+        }
+    )
+    code, _, _ = run([FEED_URL + "#guid=ep-1"], capsys)
+    assert code in (0, None)
+    deadline = 1000.0 + fat.STT_DEADLINE
+    stt = [c for c in fake.calls if c["url"] != FEED_URL]
+    assert stt and all(c["deadline"] == deadline for c in stt)
+
+
+def test_http_request_cuts_its_timeout_to_the_time_left(monkeypatch):
+    clock = Clock()
+    monkeypatch.setattr(fat.time, "monotonic", clock)
+    seen = {}
+
+    class Resp:
+        status, headers = 200, {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n):
+            clock.now += 50  # each read is slow
+            return b"x" * 10
+
+    def fake_open(req, timeout):
+        seen["timeout"] = timeout
+        return Resp()
+
+    monkeypatch.setattr(fat._opener, "open", fake_open)
+    with pytest.raises(fat.Failed, match="took too long"):
+        fat.http_request(
+            "https://cdn.example.com/a.mp3",
+            timeout=120,
+            public_only=False,
+            deadline=clock.now + 30,
+        )
+    assert seen["timeout"] == 30
+    with pytest.raises(fat.Failed, match="took too long"):
+        fat.http_request("https://x.example/", public_only=False, deadline=clock.now)
+
+
+def test_groq_retries_stop_at_the_deadline(net, capsys, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    clock = Clock()
+    monkeypatch.setattr(fat.time, "monotonic", clock)
+    monkeypatch.setattr(fat, "STT_DEADLINE", 60)
+    tries = []
+
+    def busy(url, data, headers):
+        tries.append(1)
+        clock.now += 40  # each upload takes 40 s, and the answer is "try later"
+        return 503, b"{}"
+
+    net(
+        {
+            FEED_URL: (200, feed_xml()),
+            "https://cdn.example.com/ep1.mp3": (200, b"x" * 100),
+            "https://api.groq.com/openai/v1/audio/transcriptions": busy,
+        }
+    )
+    code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
+    assert code == 1 and "took too long" in err
+    # The second try fits in the 20 s left (http_request cuts its timeout to that);
+    # after it the deadline has passed, so there is no third.
+    assert len(tries) == 2
+
+
+def test_long_audio_chunks_stop_at_the_deadline(net, capsys, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    monkeypatch.setattr(fat, "GROQ_MAX_BYTES", 100)
+    monkeypatch.setattr(fat.shutil, "which", lambda name: "/usr/bin/" + name)
+    clock = Clock()
+    monkeypatch.setattr(fat.time, "monotonic", clock)
+    monkeypatch.setattr(fat, "STT_DEADLINE", 100)
+    timeouts = []
+
+    class Done:
+        returncode, stderr = 0, ""
+
+    def fake_ffmpeg(cmd, **kw):
+        timeouts.append(kw["timeout"])
+        clock.now += 30
+        with open(cmd[-1], "wb") as fh:
+            fh.write(b"x" * 5000)
+        return Done()
+
+    monkeypatch.setattr(fat.subprocess, "run", fake_ffmpeg)
+    net(
+        {
+            FEED_URL: (200, feed_xml()),
+            "https://cdn.example.com/ep1.mp3": (200, b"x" * 1000),
+        }
+    )
+    code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
+    assert code == 1 and "took too long" in err
+    # Each ffmpeg run gets only the time left, never the full 900 s.
+    assert timeouts == [100, 70, 40, 10]

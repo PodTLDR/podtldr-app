@@ -9,8 +9,10 @@ Two link shapes are matched, both without the network:
   the guid).
 * an **audio file link** (the feed's enclosure): any http(s) link whose path
   ends in a common audio extension. Its platform id is the link, normalised the
-  same way. When the same episode is later picked from its feed, the feed item
-  carries the audio link as an alias, so both name one item.
+  same way. An audio link and a feed pick of the same episode are two items:
+  the feed's enclosure is never stored as an alias. Items are shared by every
+  user, and anyone can publish a feed whose enclosure names someone else's
+  audio file, so the feed's word cannot be trusted to name that file.
 
 A feed URL alone is not an item; ``list_episodes`` reads it for the picker.
 
@@ -391,11 +393,9 @@ class PodcastFeedProvider:
         return self.metadata(feed, ep)
 
     def metadata(self, feed: Feed, ep: Episode) -> ItemMetadata:
-        aliases: tuple[tuple[str, str], ...] = ()
-        if ep.audio_url:
-            audio = normalize_url(urlsplit(ep.audio_url))
-            if audio and len(audio) <= MAX_ID:
-                aliases = ((self.platform, audio),)
+        # No aliases: a feed is written by whoever hosts it, so its enclosure URL
+        # may name another show's audio file. Storing it as an alias would let
+        # that feed take over (or rename) the shared item for that file.
         # Where "Open" goes, and what timestamps link to (as #t=<seconds>): the
         # audio file if it is served over https, else the episode's page.
         canonical = next(
@@ -417,7 +417,6 @@ class PodcastFeedProvider:
             else None,
             published_at=ep.published_at,
             source_category=feed.category,
-            aliases=aliases,
             canonical_url=canonical,
         )
 

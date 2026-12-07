@@ -77,7 +77,9 @@ DASHSCOPE_URL = os.environ.get(
 )
 DASHSCOPE_MODEL = os.environ.get("POD_TLDR_DASHSCOPE_MODEL", "fun-asr")
 CHUNK_SECONDS = int(os.environ.get("POD_TLDR_CHUNK_SECONDS", "1200"))
-# A queue run holds its claim for 15 minutes; stop waiting well before that.
+# A queue run holds its claim for 15 minutes; stop well before that. The limit
+# covers the whole run (feed, download, every upload, retry and poll), not just
+# the gaps between them, so no single slow call can outlast the claim.
 STT_DEADLINE = int(os.environ.get("POD_TLDR_STT_TIMEOUT", "780"))
 AUDIO_EXT = (
     ".mp3",
@@ -111,6 +113,17 @@ WHISPER_LANG = {
     "hindi": "hi",
     "turkish": "tr",
 }
+
+
+TOO_LONG = "speech-to-text took too long; try again later"
+
+
+def remaining(deadline):
+    """Seconds left before deadline (a time.monotonic() value); Failed once it has passed."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise Failed(TOO_LONG)
+    return left
 
 
 class Failed(Exception):
@@ -167,8 +180,14 @@ def http_request(
     max_bytes=FEED_MAX,
     public_only=True,
     to_file=None,
+    deadline=None,
 ):
-    """(status, headers, body bytes). Body goes to to_file instead when given. HTTP errors are answers, not exceptions."""
+    """(status, headers, body bytes). Body goes to to_file instead when given. HTTP errors are answers, not exceptions.
+
+    With a deadline (a time.monotonic() value), every socket wait is cut to the time left and
+    the body stops being read once it passes, so the whole request ends by then."""
+    if deadline is not None:
+        timeout = min(timeout, remaining(deadline))
     if public_only:
         _public_only(url)
     req = urllib.request.Request(url, data=data, method=method)
@@ -191,10 +210,19 @@ def http_request(
             raise Failed(f"{url[:120]} is too large ({int(length) // 1048576} MB)")
         total, chunks = 0, []
         while True:
-            chunk = resp.read(1 << 16)
+            try:
+                chunk = resp.read(1 << 16)
+            except OSError as e:  # a socket timeout mid-body
+                if deadline is not None:
+                    remaining(deadline)
+                raise Failed(
+                    f"{urllib.parse.urlsplit(url).hostname} stopped answering: {e}"
+                ) from None
             if not chunk:
                 break
             total += len(chunk)
+            if deadline is not None:
+                remaining(deadline)
             if total > max_bytes:
                 raise Failed(
                     f"{url[:120]} is too large (over {max_bytes // 1048576} MB)"
@@ -226,6 +254,32 @@ def _clean(s, limit=500):
         return None
     s = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", s).split())[:limit]
     return s or None
+
+
+def normalize_link(v):
+    """An http(s) link normalised exactly as the server's feed._http_url does, or None.
+
+    The server names an episode with no <guid> by its enclosure link in this form, so the
+    plugin must build the same string to find that episode again."""
+    if not isinstance(v, str):
+        return None
+    v = v.strip()
+    if len(v) > 2048 or re.search(r"[\x00-\x1f\x7f]", v) or " " in v:
+        return None
+    try:
+        u = urllib.parse.urlsplit(v)
+        port = u.port
+    except ValueError:
+        return None
+    scheme = u.scheme.lower()
+    host = (u.hostname or "").lower().rstrip(".")
+    if scheme not in ("http", "https") or not host or u.username or u.password:
+        return None
+    if ":" in host:
+        host = f"[{host}]"
+    default = 80 if scheme == "http" else 443
+    netloc = host if port in (None, default) else f"{host}:{port}"
+    return urllib.parse.urlunsplit((scheme, netloc, u.path or "/", u.query, u.fragment))
 
 
 def parse_duration(v):
@@ -319,7 +373,8 @@ def parse_feed(data):
                                 "language": (c.get("language") or "").strip() or None,
                             }
                         )
-            ep["guid"] = ep["guid"] or ep["audio"]
+            # As on the server: with no <guid>, the normalised enclosure link stands in.
+            ep["guid"] = ep["guid"] or normalize_link(ep["audio"])
             if ep["guid"]:
                 feed["episodes"].append(ep)
     return feed
@@ -545,7 +600,7 @@ def _api_error(provider, status, body):
     )
 
 
-def groq_transcribe(path, key, language=None):
+def groq_transcribe(path, key, language=None, deadline=None):
     """One file (at most GROQ_MAX_BYTES) to [(start, text)] and the detected language code."""
     with open(path, "rb") as fh:
         content = fh.read()
@@ -568,17 +623,19 @@ def groq_transcribe(path, key, language=None):
             timeout=300,
             max_bytes=TRANSCRIPT_MAX,
             public_only=False,
+            deadline=deadline,
         )
-        if status == 429 or status >= 500:
+        if (status == 429 or status >= 500) and attempt < 2:
             wait = headers.get("Retry-After") if headers else None
-            time.sleep(
-                min(
-                    float(wait)
-                    if wait and wait.replace(".", "", 1).isdigit()
-                    else 5 * (attempt + 1),
-                    60,
-                )
+            wait = min(
+                float(wait)
+                if wait and wait.replace(".", "", 1).isdigit()
+                else 5 * (attempt + 1),
+                60,
             )
+            if deadline is not None and wait >= remaining(deadline):
+                raise Failed(TOO_LONG)
+            time.sleep(wait)
             continue
         break
     if status != 200:
@@ -596,7 +653,7 @@ def groq_transcribe(path, key, language=None):
     return [s for s in segs if s[1]], lang
 
 
-def split_audio(src, workdir):
+def split_audio(src, workdir, deadline=None):
     """[(offset seconds, chunk path)] of CHUNK_SECONDS-long mono MP3 chunks, cut by ffmpeg."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -609,34 +666,37 @@ def split_audio(src, workdir):
     chunks, start = [], 0
     while start < 864000:
         out = os.path.join(workdir, f"chunk{len(chunks):03d}.mp3")
-        r = subprocess.run(
-            [
-                ffmpeg,
-                "-nostdin",
-                "-v",
-                "error",
-                "-ss",
-                str(start),
-                "-t",
-                str(CHUNK_SECONDS),
-                "-i",
-                src,
-                "-vn",
-                "-ac",
-                "1",
-                "-ar",
-                "16000",
-                "-b:a",
-                "32k",
-                "-f",
-                "mp3",
-                "-y",
-                out,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=900,
-        )
+        try:
+            r = subprocess.run(
+                [
+                    ffmpeg,
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-ss",
+                    str(start),
+                    "-t",
+                    str(CHUNK_SECONDS),
+                    "-i",
+                    src,
+                    "-vn",
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "16000",
+                    "-b:a",
+                    "32k",
+                    "-f",
+                    "mp3",
+                    "-y",
+                    out,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=900 if deadline is None else min(900, remaining(deadline)),
+            )
+        except subprocess.TimeoutExpired:
+            raise Failed(TOO_LONG) from None
         if r.returncode != 0:
             raise Failed(
                 "ffmpeg could not read the audio: "
@@ -672,22 +732,25 @@ def transcribe_groq(audio_url, language, deadline):
         print("Downloading the audio…", file=sys.stderr)
         with open(src, "wb") as fh:
             status, _, _ = http_request(
-                audio_url, timeout=120, max_bytes=AUDIO_MAX, to_file=fh
+                audio_url,
+                timeout=120,
+                max_bytes=AUDIO_MAX,
+                to_file=fh,
+                deadline=deadline,
             )
         if status != 200:
             raise Failed(f"the audio file answered HTTP {status}")
         parts = (
             [(0, src)]
             if os.path.getsize(src) <= GROQ_MAX_BYTES
-            else split_audio(src, work)
+            else split_audio(src, work, deadline)
         )
         segs, detected = [], None
         for i, (offset, path) in enumerate(parts):
-            if time.monotonic() > deadline:
-                raise Failed("speech-to-text took too long; try again later")
+            remaining(deadline)
             if len(parts) > 1:
                 print(f"Transcribing part {i + 1} of {len(parts)}…", file=sys.stderr)
-            got, lang = groq_transcribe(path, key, whisper_lang)
+            got, lang = groq_transcribe(path, key, whisper_lang, deadline)
             detected = detected or lang
             segs += [(offset + t, text) for t, text in got]
     return segs, whisper_lang or detected, f"Groq {GROQ_MODEL}"
@@ -718,6 +781,7 @@ def transcribe_dashscope(audio_url, deadline):
         timeout=60,
         max_bytes=1 << 20,
         public_only=False,
+        deadline=deadline,
     )
     if status != 200:
         raise _api_error("DashScope", status, answer)
@@ -726,8 +790,8 @@ def transcribe_dashscope(audio_url, deadline):
         raise Failed("DashScope did not start a transcription task")
     print("Transcribing with fun-asr (Chinese)…", file=sys.stderr)
     while True:
-        if time.monotonic() > deadline:
-            raise Failed("speech-to-text took too long; try again later")
+        if remaining(deadline) <= 3:
+            raise Failed(TOO_LONG)
         time.sleep(3)
         status, _, answer = http_request(
             f"{base}/tasks/{urllib.parse.quote(task)}",
@@ -735,6 +799,7 @@ def transcribe_dashscope(audio_url, deadline):
             timeout=30,
             max_bytes=1 << 20,
             public_only=False,
+            deadline=deadline,
         )
         if status != 200:
             raise _api_error("DashScope", status, answer)
@@ -760,7 +825,7 @@ def transcribe_dashscope(audio_url, deadline):
         msg = next((r.get("message") for r in results if r.get("message")), "no result")
         raise Failed(f"DashScope could not transcribe the audio: {str(msg)[:200]}")
     status, _, answer = http_request(
-        url, timeout=60, max_bytes=TRANSCRIPT_MAX, public_only=False
+        url, timeout=60, max_bytes=TRANSCRIPT_MAX, public_only=False, deadline=deadline
     )
     if status != 200:
         raise Failed(f"DashScope's result answered HTTP {status}")
@@ -848,6 +913,8 @@ def https_link(url):
 
 
 def run(a):
+    # Counted from the start, so reading the feed and its transcript use up the same budget.
+    deadline = time.monotonic() + STT_DEADLINE
     target = a.episode.strip()
     if "://" not in target:
         target = "https://" + target
@@ -909,7 +976,6 @@ def run(a):
         )
     else:
         provider = choose_stt(a.stt, language)
-        deadline = time.monotonic() + STT_DEADLINE
         try:
             if provider == "dashscope":
                 segs, lang, detail = transcribe_dashscope(audio, deadline)

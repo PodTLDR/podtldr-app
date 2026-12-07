@@ -248,7 +248,8 @@ async def test_resolve_episode_from_feed():
     assert meta.creator_id == FEED and meta.creator_url == "https://example.com/show"
     assert meta.published_at == "2025-12-02T08:30:00+01:00"
     assert meta.source_category == "Technology"
-    assert meta.aliases == (("podcast", "https://cdn.example.com/ep2.mp3?src=rss"),)
+    # The feed's enclosure is not trusted as an alias (it may name another show's file).
+    assert meta.aliases == ()
     assert meta.canonical_url == "https://cdn.example.com/ep2.mp3?src=rss"
 
 
@@ -256,7 +257,7 @@ async def test_resolve_http_audio_falls_back_to_an_https_link():
     feed = parse_feed(FEED_XML, FEED)
     meta = PodcastFeedProvider().metadata(feed, feed.episodes[2])
     assert meta.canonical_url == "https://example.com/show"
-    assert meta.aliases == (("podcast", "http://plain.example.com/ep3.m4a"),)
+    assert meta.aliases == ()
 
 
 async def test_resolve_missing_episode_and_missing_feed():
