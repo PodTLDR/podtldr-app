@@ -26,7 +26,8 @@ jobs:
     name: Secret scan
     runs-on: ubuntu-latest
     # The gitleaks CLI, not gitleaks-action: the action needs a paid license in an
-    # organization's repositories. Same version as the pre-commit hook.
+    # organization's repositories. Same version as the pre-commit hook, which
+    # the first step checks.
     env:
       GITLEAKS_VERSION: 8.30.1
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
@@ -34,6 +35,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+      - name: Check the version matches the pre-commit hook
+        run: |
+          hook_rev=$(awk '/repo: .*gitleaks\/gitleaks/ {found=1; next} found && /rev:/ {sub(/.*rev: *v?/, ""); print; exit}' .pre-commit-config.yaml)
+          if [ "$hook_rev" != "$GITLEAKS_VERSION" ]; then
+            echo "::error file=.pre-commit-config.yaml::gitleaks hook is at '${hook_rev}', this job at ${GITLEAKS_VERSION}. Bump GITLEAKS_VERSION and GITLEAKS_SHA256 in .github/workflows/lint.yml to match."
+            exit 1
+          fi
       - name: Install gitleaks
         run: |
           tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
@@ -41,6 +49,16 @@ jobs:
             "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${tarball}"
           echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" gitleaks
-      - name: Scan the full history
+      # A pull request is checked on its own commits only, so an old finding on
+      # main never blocks unrelated PRs. Pushes to main scan the full history;
+      # list accepted old findings in .gitleaksignore.
+      - name: Scan for secrets
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose --exit-code 1 .
+          range=()
+          if [ "$EVENT_NAME" = pull_request ]; then
+            range=(--log-opts="${BASE_SHA}..HEAD")
+          fi
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose --exit-code 1 "${range[@]}" .
