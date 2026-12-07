@@ -95,8 +95,12 @@ If the Artifact tool's quickstart has not run in this session, call it with
 - `capabilities`, exactly:
 
   ```json
-  {"mcp": {"servers": [{"server": "Pod TLDR", "tools": ["list_queue", "list_library", "get_summary", "enqueue", "delete_summary", "save_summary"]}]}, "sample": {}, "room": {}}
+  {"mcp": {"servers": [{"server": "Pod TLDR", "tools": ["list_queue", "list_library", "get_summary", "enqueue", "delete_summary", "save_summary", "list_feed_episodes"]}]}, "sample": {}, "room": {}}
   ```
+
+`list_feed_episodes` lets the page read a podcast feed the viewer pastes and
+offer its episodes to pick from. An existing page needs this republish (option
+1 above) before its feed picker works.
 
 `room` is only for the page's Summarize now button: it hands a `run_queue`
 request to the Claude conversation open beside the page, after the viewer
@@ -256,6 +260,12 @@ Give the page link and say:
   computer summarizes it within a few minutes while it is awake; otherwise
   `/run-queue` (or the schedule) does. It appears on the page within a minute
   of being saved.
+- Podcasts work too: paste a feed URL to pick an episode, or an episode's
+  audio link. An episode whose feed has no transcript is transcribed on this
+  computer with the user's own speech-to-text key (Groq for English, Alibaba
+  DashScope for Chinese), read from `~/.config/pod-tldr/keys.env`; the
+  plugin README says how to set it up. Without a key those episodes fail with
+  a message saying so.
 - With the page open beside a Claude Code session (for example in the Claude
   desktop app), the queue's Summarize now button asks that session to run
   the queue right away, after claude.ai asks to confirm.

@@ -1,6 +1,6 @@
 # Pod TLDR — Claude Code plugin
 
-Paste a YouTube URL and get a bottom line, ranked key ideas and timestamped chapters (linked to the moment in the video), built from the video's transcript. Summaries and the queue are kept in your Pod TLDR library, which you can browse on your own library page in claude.ai.
+Paste a YouTube URL or a podcast episode and get a bottom line, ranked key ideas and timestamped chapters (linked to the moment in the video or the audio), built from the transcript. Summaries and the queue are kept in your Pod TLDR library, which you can browse on your own library page in claude.ai.
 
 ## Install
 
@@ -34,6 +34,29 @@ Summarizing a video fetches its transcript on your own computer, because YouTube
 - [`uv`](https://docs.astral.sh/uv/) on your PATH (recommended). The script then installs `youtube-transcript-api` by itself on its first run.
 - `youtube-transcript-api` importable by `python3`: `python3 -m pip install --user youtube-transcript-api`. Some systems block this install; use uv there.
 - `yt-dlp` on your PATH, as a fallback.
+
+### Podcasts
+
+Paste a podcast's RSS feed URL on the library page to pick an episode, or give `/summarize` the feed URL, an episode link (`<feed URL>#guid=<guid>`, which the page's picker uses) or the episode's audio file link (`.mp3`, `.m4a`, …). The server reads the feed only to name and describe the episode; everything else happens on your computer, in `skills/summarize/scripts/fetch_audio_transcript.py` (standard library only), which `fetch_transcript.py` hands podcast links to.
+
+1. **The feed's own transcript first.** If the episode has a `<podcast:transcript>` in SRT, WebVTT or JSON, it is used as is: free, with the publisher's timestamps.
+2. **Otherwise speech-to-text, with your own key.** The audio goes to Groq Whisper (`whisper-large-v3-turbo`, about $0.04 per audio hour) for English and most languages, or to Alibaba Cloud Model Studio's `fun-asr` (about $0.11 per hour) when the feed's language is Chinese (`zh…`). Pod TLDR never sees the key and pays for nothing.
+3. **Otherwise** a plain-text or HTML transcript from the feed, without timestamps, if there is one.
+
+Set up a key once, in a file only you can read. The queue watcher's runs see only this file, not your shell's variables:
+
+```bash
+mkdir -p ~/.config/pod-tldr
+printf 'GROQ_API_KEY=%s\n' 'gsk_…' >> ~/.config/pod-tldr/keys.env        # https://console.groq.com/keys
+printf 'DASHSCOPE_API_KEY=%s\n' 'sk-…' >> ~/.config/pod-tldr/keys.env    # Chinese podcasts; Model Studio API key
+chmod 600 ~/.config/pod-tldr/keys.env
+```
+
+Or export `GROQ_API_KEY` / `DASHSCOPE_API_KEY` in the shell that runs Claude Code. `POD_TLDR_KEYS_FILE` points at another file. Outside mainland China, set `DASHSCOPE_BASE_URL=https://dashscope-intl.aliyuncs.com/api/v1` if your key is for the international region. Without a key, an episode with no feed transcript fails with a message saying which key to add.
+
+**Long episodes.** Groq takes files up to 25 MB, about 25 minutes of typical podcast audio. A bigger file is cut with [ffmpeg](https://ffmpeg.org/) into 20-minute mono 16 kHz MP3 chunks (about 5 MB each); each chunk is transcribed on its own and its timestamps are shifted by the chunk's start, so the lines read as one transcript. A word on a chunk boundary may be split. Without ffmpeg, a file over the limit fails with a message to install it. `fun-asr` reads the audio from its public link itself (files up to 2 GB / 12 hours), so nothing is downloaded or split for Chinese episodes. Speech-to-text stops after 13 minutes so a queue run's 15-minute claim does not run out.
+
+Settings, all optional: `POD_TLDR_CHUNK_SECONDS` (1200), `POD_TLDR_GROQ_MAX_MB` (24; raise it on a paid Groq tier), `POD_TLDR_MAX_AUDIO_MB` (1024), `POD_TLDR_STT_TIMEOUT` (780 seconds), `POD_TLDR_GROQ_MODEL`, `POD_TLDR_DASHSCOPE_MODEL`. The script reads feeds, transcripts and audio from public hosts only; `POD_TLDR_ALLOW_PRIVATE=1` allows a feed on your own network.
 
 ## Set up
 

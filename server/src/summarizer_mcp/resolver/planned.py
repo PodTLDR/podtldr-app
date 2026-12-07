@@ -1,9 +1,7 @@
 """Platforms planned for later phases. Link matching only; nothing here resolves.
 
-Podcast RSS feeds are not here on purpose: an episode in a feed is named by the
-feed URL plus the episode's guid, which cannot be read off a link without
-fetching the feed. Bilibili's b23.tv short links need a redirect lookup, so
-they are not matched either.
+Podcast RSS feeds are in feed.py. Bilibili's b23.tv short links need a
+redirect lookup, so they are not matched.
 """
 
 from __future__ import annotations

@@ -1,0 +1,968 @@
+#!/usr/bin/env python3
+"""Fetch a podcast episode's transcript as timestamped text.
+
+Usage: fetch_audio_transcript.py <episode> [--lang zh] [--stt auto|groq|dashscope] [--max-chars N]
+       fetch_audio_transcript.py <feed URL>             (lists the feed's episodes)
+
+<episode> is an episode link, <feed URL>#guid=<guid> (the Pod TLDR library page
+and list_feed_episodes give these), or the episode's audio file link.
+fetch_transcript.py hands every link that is not YouTube to this script, so the
+summarize and run-queue skills run one command for both.
+
+Prints the same shape as the YouTube script: a header, then
+`[mm:ss|<seconds>s] text` lines, about 20 seconds each. Long transcripts are
+written to ~/.cache/pod-tldr/transcripts/ instead of stdout.
+
+Where the transcript comes from, in order:
+  1. The feed's own <podcast:transcript> (SRT, WebVTT or JSON, which have
+     timestamps). Free, and about 1 episode in 20 has one.
+  2. Speech-to-text on this computer's network, with the user's own key:
+       - Groq Whisper (whisper-large-v3-turbo) for English and most languages,
+         key GROQ_API_KEY;
+       - Alibaba Cloud Model Studio fun-asr for Chinese (feed language zh*,
+         or --lang zh), key DASHSCOPE_API_KEY.
+     Keys come from the environment, or from a KEY=value line in
+     ~/.config/pod-tldr/keys.env (POD_TLDR_KEYS_FILE overrides the path). The
+     queue watcher's runs see only the file.
+  3. A plain-text or HTML transcript from the feed, without timestamps, when
+     there is no key for speech-to-text.
+
+Groq takes files up to 25 MB. A larger file is cut with ffmpeg into 20-minute
+mono 16 kHz 32 kbit/s MP3 chunks (about 5 MB each), each transcribed alone,
+and every chunk's timestamps are shifted by its start. Without ffmpeg a file
+over the limit is refused with a message saying so. fun-asr reads the audio
+from its public link itself, so nothing is downloaded or split for it.
+
+Exit codes: 0 done, 1 failed, 2 a feed URL without an episode (the episodes
+are listed), 4 no speech-to-text key.
+
+Only the standard library is used, so this runs on any Python 3.9+.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import html
+import ipaddress
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fetch_transcript import merge, transcript_dir, ts  # noqa: E402
+
+EXIT_FAILED, EXIT_PICK, EXIT_NO_KEY = 1, 2, 4
+USER_AGENT = "pod-tldr/1.0 (+https://podtldr.app)"
+FEED_MAX = 32 * 1024 * 1024
+TRANSCRIPT_MAX = 10 * 1024 * 1024
+AUDIO_MAX = int(os.environ.get("POD_TLDR_MAX_AUDIO_MB", "1024")) * 1024 * 1024
+GROQ_URL = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+GROQ_MODEL = os.environ.get("POD_TLDR_GROQ_MODEL", "whisper-large-v3-turbo")
+GROQ_MAX_BYTES = int(os.environ.get("POD_TLDR_GROQ_MAX_MB", "24")) * 1024 * 1024
+DASHSCOPE_URL = os.environ.get(
+    "DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/api/v1"
+)
+DASHSCOPE_MODEL = os.environ.get("POD_TLDR_DASHSCOPE_MODEL", "fun-asr")
+CHUNK_SECONDS = int(os.environ.get("POD_TLDR_CHUNK_SECONDS", "1200"))
+# A queue run holds its claim for 15 minutes; stop waiting well before that.
+STT_DEADLINE = int(os.environ.get("POD_TLDR_STT_TIMEOUT", "780"))
+AUDIO_EXT = (
+    ".mp3",
+    ".m4a",
+    ".m4b",
+    ".aac",
+    ".ogg",
+    ".oga",
+    ".opus",
+    ".wav",
+    ".flac",
+    ".mp4",
+)
+TIMED_TYPES = ("srt", "subrip", "vtt", "json")
+CHINESE = re.compile(r"^(zh|yue|cmn|wuu|nan)(-|$)", re.I)
+WHISPER_LANG = {
+    "english": "en",
+    "chinese": "zh",
+    "mandarin": "zh",
+    "cantonese": "yue",
+    "japanese": "ja",
+    "korean": "ko",
+    "spanish": "es",
+    "french": "fr",
+    "german": "de",
+    "italian": "it",
+    "portuguese": "pt",
+    "russian": "ru",
+    "dutch": "nl",
+    "arabic": "ar",
+    "hindi": "hi",
+    "turkish": "tr",
+}
+
+
+class Failed(Exception):
+    """A reason to stop, said in one line the user can act on."""
+
+    def __init__(self, message, code=EXIT_FAILED):
+        super().__init__(message)
+        self.code = code
+
+
+# ---------------------------------------------------------------- network
+
+
+def _public_only(url):
+    """Feeds name links on any host. Refuse ones that point into this computer or its network."""
+    u = urllib.parse.urlsplit(url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise Failed(f"only http and https links can be read: {url[:200]}")
+    if os.environ.get("POD_TLDR_ALLOW_PRIVATE") == "1":
+        return
+    try:
+        infos = socket.getaddrinfo(u.hostname, u.port or 443, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError):
+        raise Failed(f"the host {u.hostname} could not be found") from None
+    for info in infos:
+        ip = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+        if getattr(ip, "ipv4_mapped", None):
+            ip = ip.ipv4_mapped
+        if not ip.is_global or ip.is_multicast:
+            raise Failed(f"{u.hostname} is not a public host; it is not read")
+
+
+class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if req.get_full_url().startswith(("http://", "https://")) and getattr(
+            req, "public_only", False
+        ):
+            _public_only(newurl)
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            new.public_only = getattr(req, "public_only", False)
+        return new
+
+
+_opener = urllib.request.build_opener(_CheckedRedirect)
+
+
+def http_request(
+    url,
+    data=None,
+    headers=None,
+    method=None,
+    timeout=60,
+    max_bytes=FEED_MAX,
+    public_only=True,
+    to_file=None,
+):
+    """(status, headers, body bytes). Body goes to to_file instead when given. HTTP errors are answers, not exceptions."""
+    if public_only:
+        _public_only(url)
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("User-Agent", USER_AGENT)
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    req.public_only = public_only
+    try:
+        resp = _opener.open(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read(65536)
+    except (urllib.error.URLError, OSError) as e:
+        reason = getattr(e, "reason", e)
+        raise Failed(
+            f"could not reach {urllib.parse.urlsplit(url).hostname}: {reason}"
+        ) from None
+    with resp:
+        length = resp.headers.get("Content-Length")
+        if length and length.isdigit() and int(length) > max_bytes:
+            raise Failed(f"{url[:120]} is too large ({int(length) // 1048576} MB)")
+        total, chunks = 0, []
+        while True:
+            chunk = resp.read(1 << 16)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise Failed(
+                    f"{url[:120]} is too large (over {max_bytes // 1048576} MB)"
+                )
+            if to_file is not None:
+                to_file.write(chunk)
+            else:
+                chunks.append(chunk)
+        return resp.status, resp.headers, b"".join(chunks)
+
+
+# ---------------------------------------------------------------- the feed
+
+
+def _local(tag):
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _ns(tag):
+    return (
+        tag[1:].split("}", 1)[0].lower()
+        if isinstance(tag, str) and tag.startswith("{")
+        else ""
+    )
+
+
+def _clean(s, limit=500):
+    if not isinstance(s, str):
+        return None
+    s = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", s).split())[:limit]
+    return s or None
+
+
+def parse_duration(v):
+    v = (v or "").strip()
+    if re.fullmatch(r"\d{1,7}(\.\d+)?", v):
+        return int(float(v)) or None
+    if re.fullmatch(r"\d{1,4}(:\d{1,2}){1,2}(\.\d+)?", v):
+        s = 0
+        for p in v.split(".", 1)[0].split(":"):
+            s = s * 60 + int(p)
+        return s or None
+    return None
+
+
+def parse_date(v):
+    try:
+        d = parsedate_to_datetime((v or "").strip())
+    except (TypeError, ValueError, IndexError):
+        return None
+    if d is None:
+        return None
+    if d.tzinfo is None:
+        from datetime import timezone
+
+        d = d.replace(tzinfo=timezone.utc)
+    return d.replace(microsecond=0).isoformat()
+
+
+def parse_feed(data):
+    """{'title','author','link','language','episodes':[{guid,title,published,duration,audio,link,transcripts}]}."""
+    if re.search(rb"<!ENTITY", data, re.I):
+        raise Failed("the feed declares XML entities, which are not read")
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError:
+        raise Failed("the feed is not well-formed XML") from None
+    if _local(root.tag) != "rss" or root.find("channel") is None:
+        raise Failed("that link is not an RSS podcast feed")
+    ch = root.find("channel")
+    feed = {
+        "title": None,
+        "author": None,
+        "link": None,
+        "language": None,
+        "episodes": [],
+    }
+    for el in ch:
+        name, ns = _local(el.tag), _ns(el.tag)
+        if name == "title" and not ns:
+            feed["title"] = _clean("".join(el.itertext()), 300)
+        elif name == "link" and not ns:
+            feed["link"] = _clean(el.text, 2048)
+        elif name == "language":
+            feed["language"] = _clean(el.text, 35)
+            if feed["language"]:
+                feed["language"] = feed["language"].replace("_", "-")
+        elif name == "author" and "itunes" in ns:
+            feed["author"] = _clean("".join(el.itertext()), 300)
+        elif name == "item":
+            ep = {
+                "guid": None,
+                "title": None,
+                "published": None,
+                "duration": None,
+                "audio": None,
+                "link": None,
+                "transcripts": [],
+            }
+            for c in el:
+                n, cns = _local(c.tag), _ns(c.tag)
+                if n == "title" and not cns:
+                    ep["title"] = _clean("".join(c.itertext()), 500)
+                elif n == "guid" and not cns:
+                    ep["guid"] = (c.text or "").strip() or None
+                elif n == "pubDate":
+                    ep["published"] = parse_date(c.text)
+                elif n == "link" and not cns:
+                    ep["link"] = _clean(c.text, 2048)
+                elif n == "enclosure" and not ep["audio"]:
+                    ep["audio"] = _clean(c.get("url"), 2048)
+                elif n == "duration" and "itunes" in cns:
+                    ep["duration"] = parse_duration(c.text)
+                elif n == "transcript" and (
+                    "podcastindex" in cns or "podcast-namespace" in cns
+                ):
+                    if c.get("url"):
+                        ep["transcripts"].append(
+                            {
+                                "url": c.get("url").strip(),
+                                "type": (c.get("type") or "").strip().lower(),
+                                "language": (c.get("language") or "").strip() or None,
+                            }
+                        )
+            ep["guid"] = ep["guid"] or ep["audio"]
+            if ep["guid"]:
+                feed["episodes"].append(ep)
+    return feed
+
+
+def split_episode_link(s):
+    feed, sep, frag = s.partition("#")
+    if not sep or not frag.startswith("guid="):
+        return None
+    return feed, urllib.parse.unquote(frag[5:])
+
+
+def episode_link(feed_url, guid):
+    return f"{feed_url}#guid={urllib.parse.quote(guid, safe='!$()*+,;:@/?-._~')}"
+
+
+def is_audio_link(s):
+    return urllib.parse.urlsplit(s).path.lower().endswith(AUDIO_EXT)
+
+
+def fetch_feed(feed_url):
+    status, _, body = http_request(
+        feed_url,
+        headers={"Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.5"},
+        timeout=30,
+        max_bytes=FEED_MAX,
+    )
+    if status != 200:
+        raise Failed(f"the feed answered HTTP {status}: {feed_url[:200]}")
+    return parse_feed(body)
+
+
+# ---------------------------------------------------------------- feed transcripts
+
+
+_CUE_TIME = re.compile(r"(?:(\d{1,3}):)?(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?")
+
+
+def _seconds(m):
+    h, mi, s, frac = m.group(1), m.group(2), m.group(3), m.group(4) or "0"
+    return (
+        int(h or 0) * 3600 + int(mi) * 60 + int(s) + int(frac.ljust(3, "0")[:3]) / 1000
+    )
+
+
+def parse_cues(text):
+    """SRT and WebVTT: [(start seconds, text)]. Speaker tags <v Name> become 'Name: '."""
+    out, last_speaker = [], None
+    blocks = re.split(
+        r"\n\s*\n", text.replace("\r\n", "\n").replace("\r", "\n").lstrip("﻿")
+    )
+    for block in blocks:
+        lines = [ln for ln in block.split("\n") if ln.strip()]
+        idx = next((i for i, ln in enumerate(lines) if "-->" in ln), None)
+        if idx is None:
+            continue
+        m = _CUE_TIME.search(lines[idx].split("-->")[0])
+        if not m:
+            continue
+        body = " ".join(lines[idx + 1 :])
+        speaker = re.search(r"<v(?:\.[\w.-]+)?\s+([^>]+)>", body)
+        body = html.unescape(re.sub(r"<[^>]+>", "", body)).strip()
+        if not body:
+            continue
+        if speaker:
+            name = speaker.group(1).strip()
+            if name != last_speaker:
+                body = f"{name}: {body}"
+                last_speaker = name
+        out.append((_seconds(m), body))
+    return out
+
+
+def parse_json_transcript(data):
+    """The Podcasting 2.0 JSON transcript: {"segments": [{"startTime", "body", "speaker"}]}."""
+    segs = data.get("segments") if isinstance(data, dict) else None
+    if not isinstance(segs, list):
+        return []
+    out, last_speaker = [], None
+    for s in segs:
+        if not isinstance(s, dict) or not isinstance(s.get("body"), str):
+            continue
+        try:
+            start = float(s.get("startTime"))
+        except (TypeError, ValueError):
+            continue
+        body = s["body"].strip()
+        speaker = s.get("speaker") if isinstance(s.get("speaker"), str) else None
+        if speaker and speaker != last_speaker:
+            body = f"{speaker}: {body}"
+            last_speaker = speaker
+        if body:
+            out.append((start, body))
+    return out
+
+
+def plain_text(text, is_html):
+    if is_html:
+        text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", text)
+        text = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>", "\n", text)
+        text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+    paras = [" ".join(p.split()) for p in re.split(r"\n\s*\n|\n", text)]
+    return [p for p in paras if p]
+
+
+def _kind(t):
+    s = (t.get("type") or "") + " " + urllib.parse.urlsplit(t["url"]).path.lower()
+    for k in ("srt", "subrip", "vtt", "json", "html", "plain", ".txt"):
+        if k in s:
+            return {"subrip": "srt", ".txt": "plain"}.get(k, k)
+    return "plain"
+
+
+def feed_transcript(transcripts, timed):
+    """(segments, kind, language) from the first feed transcript of the wanted sort that parses, else None."""
+    for t in transcripts:
+        kind = _kind(t)
+        if (kind in TIMED_TYPES) != timed:
+            continue
+        try:
+            status, _, body = http_request(
+                t["url"], timeout=30, max_bytes=TRANSCRIPT_MAX
+            )
+        except Failed as e:
+            print(
+                f"note: the feed's {kind} transcript could not be read: {e}",
+                file=sys.stderr,
+            )
+            continue
+        if status != 200:
+            continue
+        text = body.decode("utf-8", "replace")
+        if kind == "json":
+            try:
+                segs = parse_json_transcript(json.loads(text))
+            except ValueError:
+                segs = []
+        elif kind in ("srt", "vtt"):
+            segs = parse_cues(text)
+        else:
+            segs = [(None, p) for p in plain_text(text, kind == "html")]
+        if len(segs) >= 3:
+            return segs, kind, t.get("language")
+    return None
+
+
+# ---------------------------------------------------------------- speech-to-text
+
+
+def keys_file():
+    if os.environ.get("POD_TLDR_KEYS_FILE"):
+        return os.path.expanduser(os.environ["POD_TLDR_KEYS_FILE"])
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(
+        os.path.expanduser("~"), ".config"
+    )
+    return os.path.join(base, "pod-tldr", "keys.env")
+
+
+def api_key(name):
+    if os.environ.get(name, "").strip():
+        return os.environ[name].strip()
+    path = keys_file()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return None
+    if hasattr(os, "stat") and os.name == "posix" and os.stat(path).st_mode & 0o077:
+        print(
+            f"note: {path} can be read by other users; run: chmod 600 {path}",
+            file=sys.stderr,
+        )
+    for line in lines:
+        k, sep, v = line.strip().removeprefix("export ").partition("=")
+        if sep and k.strip() == name:
+            return v.strip().strip("'\"") or None
+    return None
+
+
+def no_key(name, provider, signup):
+    return Failed(
+        f"speech-to-text needs a {provider} API key and none is set up. Get one at {signup}, "
+        f"then put the line {name}=<your key> in {keys_file()} (then chmod 600 it), "
+        f"or export {name} in the shell that runs Claude Code. The queue watcher reads only the file.",
+        EXIT_NO_KEY,
+    )
+
+
+def multipart(fields, file_field, filename, content, content_type):
+    boundary = "----podtldr" + uuid.uuid4().hex
+    out = []
+    for k, v in fields:
+        out.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+        )
+    out.append(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{file_field}"; filename="{filename}"\r\n'
+        f"Content-Type: {content_type}\r\n\r\n".encode()
+    )
+    out.append(content)
+    out.append(f"\r\n--{boundary}--\r\n".encode())
+    return b"".join(out), f"multipart/form-data; boundary={boundary}"
+
+
+def _api_error(provider, status, body):
+    try:
+        msg = json.loads(body.decode("utf-8", "replace"))
+        msg = (
+            (msg.get("error") or {}).get("message")
+            if isinstance(msg.get("error"), dict)
+            else msg.get("message")
+        )
+    except (ValueError, AttributeError):
+        msg = None
+    hint = {
+        401: " Check the API key.",
+        403: " Check the API key and that the model is enabled for it.",
+        413: " The audio chunk is too large.",
+        429: " The account's rate limit was reached; try later.",
+    }.get(status, "")
+    return Failed(
+        f"{provider} answered HTTP {status}{': ' + str(msg)[:200] if msg else ''}.{hint}"
+    )
+
+
+def groq_transcribe(path, key, language=None):
+    """One file (at most GROQ_MAX_BYTES) to [(start, text)] and the detected language code."""
+    with open(path, "rb") as fh:
+        content = fh.read()
+    fields = [
+        ("model", GROQ_MODEL),
+        ("response_format", "verbose_json"),
+        ("temperature", "0"),
+    ]
+    if language:
+        fields.append(("language", language))
+    body, ctype = multipart(
+        fields, "file", os.path.basename(path), content, "application/octet-stream"
+    )
+    for attempt in range(3):
+        status, headers, answer = http_request(
+            GROQ_URL.rstrip("/") + "/audio/transcriptions",
+            data=body,
+            method="POST",
+            headers={"Authorization": f"Bearer {key}", "Content-Type": ctype},
+            timeout=300,
+            max_bytes=TRANSCRIPT_MAX,
+            public_only=False,
+        )
+        if status == 429 or status >= 500:
+            wait = headers.get("Retry-After") if headers else None
+            time.sleep(
+                min(
+                    float(wait)
+                    if wait and wait.replace(".", "", 1).isdigit()
+                    else 5 * (attempt + 1),
+                    60,
+                )
+            )
+            continue
+        break
+    if status != 200:
+        raise _api_error("Groq", status, answer)
+    data = json.loads(answer.decode("utf-8"))
+    segs = [
+        (float(s.get("start") or 0), str(s.get("text") or "").strip())
+        for s in data.get("segments") or []
+        if isinstance(s, dict)
+    ]
+    lang = data.get("language")
+    lang = WHISPER_LANG.get(
+        str(lang).lower(), lang if isinstance(lang, str) and len(lang) <= 3 else None
+    )
+    return [s for s in segs if s[1]], lang
+
+
+def split_audio(src, workdir):
+    """[(offset seconds, chunk path)] of CHUNK_SECONDS-long mono MP3 chunks, cut by ffmpeg."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        size = os.path.getsize(src) // 1048576
+        raise Failed(
+            f"the audio file is {size} MB, over Groq's {GROQ_MAX_BYTES // 1048576} MB upload limit, and ffmpeg "
+            "is not installed to split it. Install ffmpeg (https://ffmpeg.org/download.html, or "
+            "`brew install ffmpeg` / `sudo apt install ffmpeg`), then retry."
+        )
+    chunks, start = [], 0
+    while start < 864000:
+        out = os.path.join(workdir, f"chunk{len(chunks):03d}.mp3")
+        r = subprocess.run(
+            [
+                ffmpeg,
+                "-nostdin",
+                "-v",
+                "error",
+                "-ss",
+                str(start),
+                "-t",
+                str(CHUNK_SECONDS),
+                "-i",
+                src,
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-b:a",
+                "32k",
+                "-f",
+                "mp3",
+                "-y",
+                out,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
+        if r.returncode != 0:
+            raise Failed(
+                "ffmpeg could not read the audio: "
+                + (r.stderr.strip().splitlines() or ["?"])[-1][:200]
+            )
+        # Past the end ffmpeg writes a header and no audio.
+        if not os.path.exists(out) or os.path.getsize(out) < 4096:
+            break
+        chunks.append((start, out))
+        start += CHUNK_SECONDS
+    if not chunks:
+        raise Failed("ffmpeg found no audio in the file")
+    return chunks
+
+
+def transcribe_groq(audio_url, language, deadline):
+    key = api_key("GROQ_API_KEY")
+    if not key:
+        raise no_key("GROQ_API_KEY", "Groq", "https://console.groq.com/keys")
+    whisper_lang = (
+        language.split("-")[0].lower()
+        if language and re.fullmatch(r"[A-Za-z]{2}(-.*)?", language)
+        else None
+    )
+    with tempfile.TemporaryDirectory(prefix="pod-tldr-audio-") as work:
+        src = os.path.join(
+            work,
+            "episode"
+            + (
+                os.path.splitext(urllib.parse.urlsplit(audio_url).path)[1][:6] or ".mp3"
+            ),
+        )
+        print("Downloading the audio…", file=sys.stderr)
+        with open(src, "wb") as fh:
+            status, _, _ = http_request(
+                audio_url, timeout=120, max_bytes=AUDIO_MAX, to_file=fh
+            )
+        if status != 200:
+            raise Failed(f"the audio file answered HTTP {status}")
+        parts = (
+            [(0, src)]
+            if os.path.getsize(src) <= GROQ_MAX_BYTES
+            else split_audio(src, work)
+        )
+        segs, detected = [], None
+        for i, (offset, path) in enumerate(parts):
+            if time.monotonic() > deadline:
+                raise Failed("speech-to-text took too long; try again later")
+            if len(parts) > 1:
+                print(f"Transcribing part {i + 1} of {len(parts)}…", file=sys.stderr)
+            got, lang = groq_transcribe(path, key, whisper_lang)
+            detected = detected or lang
+            segs += [(offset + t, text) for t, text in got]
+    return segs, whisper_lang or detected, f"Groq {GROQ_MODEL}"
+
+
+def transcribe_dashscope(audio_url, deadline):
+    key = api_key("DASHSCOPE_API_KEY")
+    if not key:
+        raise no_key(
+            "DASHSCOPE_API_KEY",
+            "Alibaba Cloud Model Studio (DashScope)",
+            "https://bailian.console.aliyun.com/ (API keys)",
+        )
+    base = DASHSCOPE_URL.rstrip("/")
+    auth = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    body = json.dumps(
+        {
+            "model": DASHSCOPE_MODEL,
+            "input": {"file_urls": [audio_url]},
+            "parameters": {},
+        }
+    ).encode()
+    status, _, answer = http_request(
+        base + "/services/audio/asr/transcription",
+        data=body,
+        method="POST",
+        headers={**auth, "X-DashScope-Async": "enable"},
+        timeout=60,
+        max_bytes=1 << 20,
+        public_only=False,
+    )
+    if status != 200:
+        raise _api_error("DashScope", status, answer)
+    task = (json.loads(answer.decode("utf-8")).get("output") or {}).get("task_id")
+    if not task:
+        raise Failed("DashScope did not start a transcription task")
+    print("Transcribing with fun-asr (Chinese)…", file=sys.stderr)
+    while True:
+        if time.monotonic() > deadline:
+            raise Failed("speech-to-text took too long; try again later")
+        time.sleep(3)
+        status, _, answer = http_request(
+            f"{base}/tasks/{urllib.parse.quote(task)}",
+            headers=auth,
+            timeout=30,
+            max_bytes=1 << 20,
+            public_only=False,
+        )
+        if status != 200:
+            raise _api_error("DashScope", status, answer)
+        out = json.loads(answer.decode("utf-8")).get("output") or {}
+        state = out.get("task_status")
+        if state in ("PENDING", "RUNNING"):
+            continue
+        if state != "SUCCEEDED":
+            raise Failed(
+                f"DashScope transcription {str(state).lower()}: {str(out.get('message') or '')[:200]}"
+            )
+        break
+    results = [r for r in out.get("results") or [] if isinstance(r, dict)]
+    url = next(
+        (
+            r.get("transcription_url")
+            for r in results
+            if r.get("subtask_status") in (None, "SUCCEEDED")
+        ),
+        None,
+    )
+    if not url:
+        msg = next((r.get("message") for r in results if r.get("message")), "no result")
+        raise Failed(f"DashScope could not transcribe the audio: {str(msg)[:200]}")
+    status, _, answer = http_request(
+        url, timeout=60, max_bytes=TRANSCRIPT_MAX, public_only=False
+    )
+    if status != 200:
+        raise Failed(f"DashScope's result answered HTTP {status}")
+    segs = []
+    for t in json.loads(answer.decode("utf-8")).get("transcripts") or []:
+        for s in t.get("sentences") or []:
+            if isinstance(s, dict) and str(s.get("text") or "").strip():
+                segs.append(
+                    (float(s.get("begin_time") or 0) / 1000, str(s["text"]).strip())
+                )
+    segs.sort(key=lambda s: s[0])
+    return segs, "zh", f"Alibaba {DASHSCOPE_MODEL}"
+
+
+def choose_stt(choice, language):
+    if choice != "auto":
+        return choice
+    return "dashscope" if language and CHINESE.match(language) else "groq"
+
+
+# ---------------------------------------------------------------- output
+
+
+def list_episodes(feed_url, feed, limit=20):
+    eps = sorted(feed["episodes"], key=lambda e: e["published"] or "", reverse=True)
+    print(f"Feed: {feed['title'] or '(untitled)'} ({len(eps)} episodes)")
+    print("This is a feed, not an episode. Pick one and run again with its link:\n")
+    for i, e in enumerate(eps[:limit], 1):
+        bits = [(e["published"] or "")[:10], e["title"] or "(untitled)"]
+        if e["duration"]:
+            bits.append(f"({ts(e['duration'])})")
+        if e["transcripts"]:
+            bits.append("[has transcript]")
+        print(f"{i}. " + " ".join(b for b in bits if b))
+        print(f"   {episode_link(feed_url, e['guid'])}")
+
+
+def render(meta, segs, max_chars, key):
+    timed = segs and segs[0][0] is not None
+    if timed:
+        lines = merge(segs)
+        body = [f"[{ts(t)}|{int(t)}s] {text}" for t, text in lines]
+        duration = ts(lines[-1][0]) if lines else "?"
+    else:
+        body = [text for _, text in segs]
+        duration = ts(meta["duration"]) if meta.get("duration") else "?"
+    header = [
+        f"Title: {meta.get('title') or '(unknown)'}",
+        f"Show: {meta.get('show') or '(unknown)'}",
+        f"Show URL: {meta.get('show_url') or '(unknown)'}",
+        f"Feed URL: {meta.get('feed_url') or '(unknown)'}",
+        f"Published: {meta.get('published') or '(unknown)'}",
+        f"Episode: {meta['episode']}",
+        f"URL: {meta.get('url') or '(unknown)'}",
+        f"Approx. duration: {duration}",
+        f"Transcript language: {meta.get('language') or '(unknown)'}",
+        f"Transcript source: {meta['source']}",
+        f"Transcript from: {meta['source_detail']}",
+        f"Timestamps: {'yes' if timed else 'none (leave timeline times empty)'}",
+        "",
+    ]
+    text = "\n".join(header + body) + "\n"
+    if len(text) > max_chars:
+        name = (
+            "podcast-transcript-"
+            + hashlib.sha256(key.encode()).hexdigest()[:16]
+            + ".txt"
+        )
+        path = os.path.join(transcript_dir(), name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        print("\n".join(header))
+        print(
+            f"Transcript is long ({len(text):,} chars, {len(body)} lines); saved to: {path}"
+        )
+        print(
+            "Read it in parts of 150 lines and follow the skill's long-transcript steps."
+        )
+    else:
+        sys.stdout.write(text)
+
+
+def https_link(url):
+    return url if url and url.startswith("https://") else None
+
+
+def run(a):
+    target = a.episode.strip()
+    if "://" not in target:
+        target = "https://" + target
+    host = urllib.parse.urlsplit(target).hostname or ""
+    if "." not in host or " " in target:
+        raise Failed(
+            f"{a.episode.strip()[:200]!r} is not a YouTube link or a podcast feed, episode or audio link"
+        )
+    parts = split_episode_link(target)
+    meta = {"episode": target}
+    transcripts, audio, language = [], None, a.lang
+    if parts:
+        feed_url, guid = parts
+        feed = fetch_feed(feed_url)
+        ep = next((e for e in feed["episodes"] if e["guid"] == guid), None)
+        if ep is None:
+            raise Failed(f"the feed has no episode with guid {guid[:120]!r}")
+        audio, transcripts = ep["audio"], ep["transcripts"]
+        language = language or feed["language"]
+        meta.update(
+            title=ep["title"],
+            show=feed["title"] or feed["author"],
+            show_url=https_link(feed["link"]),
+            feed_url=feed_url,
+            published=ep["published"],
+            duration=ep["duration"],
+            url=next(
+                (u for u in (audio, ep["link"], feed["link"]) if https_link(u)), None
+            ),
+        )
+    elif is_audio_link(target):
+        audio = target
+        meta.update(
+            url=https_link(audio),
+            title=urllib.parse.unquote(
+                os.path.basename(urllib.parse.urlsplit(audio).path)
+            ),
+        )
+    else:
+        feed = fetch_feed(target)
+        list_episodes(target.split("#", 1)[0], feed)
+        raise Failed("", EXIT_PICK)
+
+    got = feed_transcript(transcripts, timed=True) if transcripts else None
+    if not got and not audio:
+        got = feed_transcript(transcripts, timed=False) if transcripts else None
+        if not got:
+            raise Failed(
+                "the episode has no audio file and no usable transcript in the feed"
+            )
+    if got:
+        segs, kind, tlang = got
+        timed = kind in TIMED_TYPES
+        meta.update(
+            source="publisher",
+            language=tlang or language,
+            source_detail=f"the feed's {kind.upper()} transcript"
+            + ("" if timed else " (no timestamps)"),
+        )
+    else:
+        provider = choose_stt(a.stt, language)
+        deadline = time.monotonic() + STT_DEADLINE
+        try:
+            if provider == "dashscope":
+                segs, lang, detail = transcribe_dashscope(audio, deadline)
+            else:
+                segs, lang, detail = transcribe_groq(audio, language, deadline)
+        except Failed as e:
+            # No key, but the feed has an untimed transcript: better than nothing.
+            plain = (
+                feed_transcript(transcripts, timed=False)
+                if e.code == EXIT_NO_KEY and transcripts
+                else None
+            )
+            if not plain:
+                raise
+            print(f"note: {e}", file=sys.stderr)
+            segs, kind, tlang = plain
+            meta.update(
+                source="publisher",
+                source_detail=f"the feed's {kind} transcript (no timestamps)",
+                language=tlang or language,
+            )
+        else:
+            if not segs:
+                raise Failed("speech-to-text found no speech in the audio")
+            meta.update(
+                source="speech_to_text", source_detail=detail, language=language or lang
+            )
+    render(meta, segs, a.max_chars, target)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Podcast episode transcript, from the feed or by speech-to-text."
+    )
+    ap.add_argument(
+        "episode",
+        help="<feed URL>#guid=<guid>, an audio file link, or a feed URL to list",
+    )
+    ap.add_argument(
+        "--lang",
+        default=None,
+        help="the episode's language, e.g. en or zh (default: the feed's)",
+    )
+    ap.add_argument("--stt", choices=("auto", "groq", "dashscope"), default="auto")
+    ap.add_argument("--max-chars", type=int, default=25000)
+    a = ap.parse_args(argv)
+    try:
+        run(a)
+    except Failed as e:
+        if str(e):
+            print(f"error: {e}", file=sys.stderr)
+        sys.exit(e.code)
+
+
+if __name__ == "__main__":
+    main()

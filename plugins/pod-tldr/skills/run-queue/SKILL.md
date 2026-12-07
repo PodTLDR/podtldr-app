@@ -1,13 +1,14 @@
 ---
 name: run-queue
-description: Summarize the links waiting in the user's Pod TLDR queue, up to 5 per run. Use when the user asks to process, run or work through their Pod TLDR queue (YouTube links today) or the links they added on their library page, or when the library page sends a `run_queue` request (its Summarize now button).
+description: Summarize the links waiting in the user's Pod TLDR queue, up to 5 per run. Use when the user asks to process, run or work through their Pod TLDR queue (YouTube videos and podcast episodes) or the links they added on their library page, or when the library page sends a `run_queue` request (its Summarize now button).
 ---
 
 # Process the queue
 
-The queue is on the Pod TLDR server. This run claims each waiting video,
-fetches its transcript here on the user's machine, writes the summary and
-saves it back.
+The queue is on the Pod TLDR server. This run claims each waiting video or
+podcast episode, fetches its transcript here on the user's machine (for an
+episode with no transcript in its feed, by speech-to-text with the user's own
+key), writes the summary and saves it back.
 
 The library page's Summarize now button sends this session a small object
 from the page, `{"label": …, "request": "run_queue", "queued": n}`. It means
@@ -42,24 +43,36 @@ allowed that one command and no other shell command.
 3. Repeat up to 5 times:
    1. Call `claim_next` with no arguments.
    2. If `entry` is null, the queue is empty: stop the loop.
-   3. If `entry.item.platform` is not `youtube`, call `fail_job` with
-      `item: entry.item.item_id` and `error: "Only YouTube links can be
-      summarized for now."`, then go on to the next one.
-   4. Fetch the transcript of `entry.item.url` with the `summarize` skill's
-      script, as above:
+   3. If `entry.item.platform` is not `youtube` or `podcast`, call
+      `fail_job` with `item: entry.item.item_id` and `error: "Only YouTube
+      videos and podcast episodes can be summarized for now."`, then go on
+      to the next one.
+   4. Fetch the transcript with the `summarize` skill's script, as above.
+      For `youtube`, pass `entry.item.url`:
       `python3 ${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py "<url>"`.
+      For `podcast`, pass `entry.item.platform_id` (the episode link or its
+      audio link), and add `--lang <entry.item.language>` when the language
+      is set:
+      `python3 ${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py "<platform_id>" --lang <language>`.
+      Speech-to-text can take a few minutes for a long episode.
       A long transcript is saved under `~/.cache/pod-tldr/transcripts/`;
       read it from there with the Read tool.
    5. If the script fails, call `fail_job` with `item: entry.item.item_id`
       and a one-line `error` (at most 200 characters, for example "The video
-      has no captions."). Go on to the next one.
+      has no captions."). If it exited with code 4 (no speech-to-text key),
+      use `error: "No speech-to-text key: add GROQ_API_KEY (or
+      DASHSCOPE_API_KEY for Chinese) to ~/.config/pod-tldr/keys.env."`.
+      Go on to the next one.
    6. Write the summary as `pod-tldr.md` describes, following the `summarize`
       skill's guidelines (step 2 of `${CLAUDE_PLUGIN_ROOT}/skills/summarize/SKILL.md`).
    7. Call `save_summary` with `item: entry.item.item_id`, the `summary` and
       `origin: "skill:run-queue"`. If it fails, call `fail_job` for the item
       with the reason.
 
-   Finish each claimed video with `save_summary` or `fail_job` before claiming
+   For a podcast, write the summary from the header as the `summarize`
+   skill's "Podcast episodes" part says.
+
+   Finish each claimed item with `save_summary` or `fail_job` before claiming
    the next one. A claim is held for 15 minutes; after that another run may
    take the video again.
 4. Do not print the full summaries in chat. Report one line per video: its

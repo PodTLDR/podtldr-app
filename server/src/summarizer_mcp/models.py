@@ -558,6 +558,32 @@ class EnqueueResult(BaseModel):
     entry: EntryOut
 
 
+class FeedEpisodeOut(BaseModel):
+    link: str = Field(
+        description="The episode's link (<feed URL>#guid=<guid>): pass it to enqueue or resolve_link."
+    )
+    guid: str
+    title: str | None = None
+    published_at: str | None = Field(None, description="ISO 8601.")
+    duration_seconds: int | None = None
+    audio_url: str | None = Field(None, description="The episode's audio file.")
+    has_transcript: bool = Field(
+        description="True when the feed publishes a transcript for this episode."
+    )
+
+
+class FeedEpisodesResult(BaseModel):
+    feed_url: str = Field(description="The feed URL, normalised.")
+    title: str | None = Field(None, description="The show's name.")
+    author: str | None = None
+    language: str | None = None
+    show_url: str | None = Field(None, description="The show's own web page.")
+    total: int = Field(description="Number of episodes in the feed.")
+    episodes: list[FeedEpisodeOut] = Field(
+        description="Newest first, at most limit of them."
+    )
+
+
 class QueueResult(BaseModel):
     entries: list[EntryOut]
     has_more: bool

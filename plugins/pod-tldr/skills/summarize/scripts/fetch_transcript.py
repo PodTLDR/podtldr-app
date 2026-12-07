@@ -8,6 +8,10 @@
 Usage: fetch_transcript.py <url-or-id> [--lang en,es] [--max-chars N]
        fetch_transcript.py --check
 
+Any other link (a podcast episode, <feed URL>#guid=<guid>, an episode's audio
+file, or a feed URL to list) is handed to fetch_audio_transcript.py next to
+this file, so one command serves every platform. --lang and --stt pass through.
+
 --check only says whether this machine can fetch transcripts: it exits 3 in a
 Claude Code cloud session (CLAUDE_CODE_REMOTE is set), where YouTube blocks
 the requests, and 0 otherwise. It fetches nothing.
@@ -46,7 +50,8 @@ NO_BACKEND_MSG = (
 )
 
 
-def extract_video_id(s: str) -> str:
+def video_id_or_none(s: str):
+    """The YouTube video ID in a link or bare ID, or None if it is not a YouTube link."""
     s = s.strip()
     if ID_RE.match(s):
         return s
@@ -68,10 +73,19 @@ def extract_video_id(s: str) -> str:
                 else ""
             )
     else:
-        cand = ""
-    if not ID_RE.match(cand):
-        sys.exit(f"error: could not find a YouTube video ID in {s!r}")
-    return cand
+        return None
+    return cand if ID_RE.match(cand) else ""
+
+
+def is_youtube(s: str) -> bool:
+    return video_id_or_none(s) is not None
+
+
+def extract_video_id(s: str) -> str:
+    vid = video_id_or_none(s)
+    if not vid:
+        sys.exit(f"error: could not find a YouTube video ID in {s.strip()!r}")
+    return vid
 
 
 def ts(seconds: float) -> str:
@@ -251,7 +265,13 @@ def main():
         check()
     ap = argparse.ArgumentParser()
     ap.add_argument("video")
-    ap.add_argument("--lang", default="en")
+    ap.add_argument("--lang", default=None, help="preferred languages, default en")
+    ap.add_argument(
+        "--stt",
+        choices=("auto", "groq", "dashscope"),
+        default="auto",
+        help="podcasts only: which speech-to-text service to use",
+    )
     ap.add_argument(
         "--max-chars",
         type=int,
@@ -261,8 +281,18 @@ def main():
     )
     a = ap.parse_args()
 
+    if not is_youtube(a.video):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import fetch_audio_transcript
+
+        args = [a.video, "--max-chars", str(a.max_chars), "--stt", a.stt]
+        if a.lang:
+            args += ["--lang", a.lang.split(",")[0].strip()]
+        fetch_audio_transcript.main(args)
+        return
+
     vid = extract_video_id(a.video)
-    langs = [c.strip() for c in a.lang.split(",") if c.strip()]
+    langs = [c.strip() for c in (a.lang or "en").split(",") if c.strip()]
     rerun_with_uv_if_needed()
 
     result, errors = None, []
