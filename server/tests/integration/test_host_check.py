@@ -5,6 +5,8 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from .conftest import free_port, serve
+
 pytestmark = pytest.mark.integration
 
 FOREIGN = "evil.example.com"
@@ -32,9 +34,43 @@ async def post_mcp(server: str, token: str | None, host: str | None = None):
         return await http.post("/mcp", json=INITIALIZE, headers=headers)
 
 
+PUBLIC = "mcp.podtldr.test"
+
+
+@pytest.fixture(scope="module")
+def public_server(settings):
+    """A second server whose PUBLIC_BASE_URL is not a loopback address.
+
+    The main `server` fixture uses 127.0.0.1, which FastMCP accepts whatever the
+    allow list says, so it cannot show that the public host itself is allowed.
+    This one is reached on 127.0.0.1 with `Host: mcp.podtldr.test`.
+    """
+    port = free_port()
+    with serve(
+        settings.model_copy(
+            update={"port": port, "public_base_url": f"https://{PUBLIC}"}
+        )
+    ):
+        yield f"http://127.0.0.1:{port}"
+
+
 async def test_valid_token_on_own_host_is_served(alice, server):
     r = await post_mcp(server, alice.token)
     assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("host", [PUBLIC, f"{PUBLIC}:443"])
+async def test_public_host_is_served(alice, public_server, host):
+    r = await post_mcp(public_server, alice.token, host=host)
+    assert r.status_code == 200, r.text
+    r = await post_mcp(public_server, None, host=host)
+    assert r.status_code == 401
+    assert r.headers["www-authenticate"].startswith("Bearer")
+
+
+async def test_public_server_refuses_foreign_host(alice, public_server):
+    r = await post_mcp(public_server, alice.token, host=FOREIGN)
+    assert r.status_code == 421, r.text
 
 
 @pytest.mark.parametrize("host", [FOREIGN, f"{FOREIGN}:443"])
