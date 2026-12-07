@@ -70,3 +70,10 @@ def test_favicon_is_the_design_system_logo(client):
     logo = Path(__file__).resolve().parents[3] / "design" / "logo.svg"
     if logo.exists():  # not in the server's Docker build context
         assert r.content == logo.read_bytes()
+
+
+def test_favicon_ico_is_served_at_the_root(client):
+    r = client.get("/favicon.ico")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/x-icon"
+    assert r.content[:4] == b"\x00\x00\x01\x00"  # ICO header

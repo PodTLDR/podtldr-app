@@ -68,7 +68,7 @@ Headings use `text-wrap: balance`.
 
 ## Logo
 
-The mint ring: a `#5fd39c` disc with a `#2f7d5b` disc inset (radius 13.6 of 16), and two white rounded lines, one long and one short, read as "the gist". It sits on light and dark grounds unchanged. Show it at 28–30px beside the name "Pod TLDR" (18px, weight 650) and at 16px or larger elsewhere. Inline the SVG from [`logo.svg`](logo.svg) so it needs no image request. The server pages use the same file as their favicon (`server/src/summarizer_mcp/static/favicon.svg`, a byte-for-byte copy checked by the server's tests).
+The mint ring: a `#5fd39c` disc with a `#2f7d5b` disc inset (radius 13.6 of 16), and two white rounded lines, one long and one short, read as "the gist". It sits on light and dark grounds unchanged. Show it at 28–30px beside the name "Pod TLDR" (18px, weight 650) and at 16px or larger elsewhere. Inline the SVG from [`logo.svg`](logo.svg) so it needs no image request. The server pages use the same file as their favicon (`server/src/summarizer_mcp/static/favicon.svg`, a byte-for-byte copy checked by the server's tests), and the server also answers `/favicon.ico` with a 16, 32 and 48px icon drawn by [`make_favicon.py`](make_favicon.py). Rerun that script after changing the logo.
 
 ## Components
 
