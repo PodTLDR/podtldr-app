@@ -2,14 +2,15 @@
 
 The public homepage at `https://podtldr.app`: what Pod TLDR is, how to install it, and links to the privacy policy, terms, repository and contact address. Google needs it before the sign-in app can leave Testing (issue #6).
 
-The copy follows [`docs/marketing/home-page-copy.md`](../docs/marketing/home-page-copy.md); change it there first. Plain HTML and CSS, no build step and no script. Cloudflare Pages serves this folder as is.
+The copy follows [`docs/marketing/home-page-copy.md`](../docs/marketing/home-page-copy.md); change it there first. Plain HTML and CSS with one small script (`samples.js`, which rotates the sample summaries; without it the first sample shows on its own), and no build step. Cloudflare Pages serves this folder as is.
 
 | File | What it is |
 |---|---|
 | `index.html` | The page. |
 | `style.css` | Its styles. The tokens are copies of `design/tokens.css`, checked by `tests/plugin/test_design_tokens.py`. |
 | `fonts/` | Geist and Geist Mono (Latin, variable weight, SIL Open Font License), copies of the server's `static/vendor/` files. |
-| `sample-thumb.svg` | Original illustration for the sample summary's thumbnail (not a real show). |
+| `samples.js` | Rotates the three sample summaries in the hero: dots to pick one, pauses on hover or focus, and stays still for reduced motion. |
+| `thumb-*.svg` | Original clickbait-style thumbnails for the sample summaries (not real channels). |
 | `favicon.svg`, `favicon.ico` | Copies of `design/logo.svg` and the server's `favicon.ico`. |
 | `_headers` | Security headers and font caching. |
 | `_redirects` | `/privacy` and `/terms` go to the server's pages on `mcp.podtldr.app`. |

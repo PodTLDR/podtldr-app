@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" width="320" height="180">
+  <!-- Original clickbait-style thumbnail for the homepage's sample summaries: a developer and a row of AI agents. Not a real channel. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#241a4a"/>
+      <stop offset="1" stop-color="#0f2c3a"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.72" cy="0.55" r="0.55">
+      <stop offset="0" stop-color="#7fd6ab" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#7fd6ab" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="320" height="180" fill="url(#bg)"/>
+  <rect width="320" height="180" fill="url(#glow)"/>
+  <g stroke="#ffffff" stroke-opacity="0.07">
+    <path d="M0 30H320M0 60H320M0 90H320M0 120H320M0 150H320"/>
+  </g>
+
+  <!-- three agents -->
+  <g>
+    <g transform="translate(150 78)">
+      <rect width="44" height="38" rx="10" fill="#5cc493"/>
+      <circle cx="14" cy="18" r="5" fill="#0d1a14"/><circle cx="30" cy="18" r="5" fill="#0d1a14"/>
+      <path d="M22 0 V-9" stroke="#5cc493" stroke-width="3"/><circle cx="22" cy="-11" r="4" fill="#e9c37a"/>
+      <rect x="6" y="42" width="32" height="30" rx="6" fill="#3f9c73"/>
+    </g>
+    <g transform="translate(204 70)">
+      <rect width="44" height="38" rx="10" fill="#7fd6ab"/>
+      <circle cx="14" cy="18" r="5" fill="#0d1a14"/><circle cx="30" cy="18" r="5" fill="#0d1a14"/>
+      <path d="M22 0 V-9" stroke="#7fd6ab" stroke-width="3"/><circle cx="22" cy="-11" r="4" fill="#e9c37a"/>
+      <rect x="6" y="42" width="32" height="40" rx="6" fill="#5cc493"/>
+    </g>
+    <g transform="translate(258 78)">
+      <rect width="44" height="38" rx="10" fill="#5cc493"/>
+      <circle cx="14" cy="18" r="5" fill="#0d1a14"/><circle cx="30" cy="18" r="5" fill="#0d1a14"/>
+      <path d="M22 0 V-9" stroke="#5cc493" stroke-width="3"/><circle cx="22" cy="-11" r="4" fill="#e9c37a"/>
+      <rect x="6" y="42" width="32" height="30" rx="6" fill="#3f9c73"/>
+    </g>
+  </g>
+
+  <!-- the developer, with a laptop -->
+  <g fill="#0b0f14">
+    <circle cx="70" cy="112" r="20"/>
+    <path d="M26 180 C28 152 46 140 70 140 C94 140 112 152 114 180Z"/>
+  </g>
+  <rect x="44" y="150" width="58" height="34" rx="4" fill="#9da59f"/>
+  <circle cx="73" cy="166" r="4" fill="#e8ebe6"/>
+
+  <!-- clickbait overlay -->
+  <text x="16" y="52" font-family="Impact, 'Arial Black', system-ui, sans-serif" font-size="38" font-weight="900" fill="#fff36b" stroke="#120b24" stroke-width="5" paint-order="stroke">FIRED</text>
+  <text x="16" y="84" font-family="Impact, 'Arial Black', system-ui, sans-serif" font-size="26" font-weight="900" fill="#ffffff" stroke="#120b24" stroke-width="5" paint-order="stroke">MY TEAM</text>
+  <path d="M120 60 L156 86" stroke="#ff3b30" stroke-width="8" stroke-linecap="round"/>
+  <path d="M164 94 L140 88 L156 70Z" fill="#ff3b30" stroke="#ff3b30" stroke-width="6" stroke-linejoin="round"/>
+</svg>

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" width="320" height="180">
-  <!-- Original illustration for the homepage's sample summary: a two-host finance podcast. Not a real show. -->
+  <!-- Original clickbait-style thumbnail for the homepage's sample summaries: a two-host finance podcast. Not a real show. -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#14352a"/>
@@ -50,4 +50,8 @@
     <rect x="186" y="136" width="12" height="22" rx="6" fill="#9da59f"/>
     <path d="M192 158 V180" stroke="#9da59f" stroke-width="3"/>
   </g>
+  <!-- clickbait overlay: red arrow and caption -->
+  <path d="M290 22 L236 44" stroke="#ff3b30" stroke-width="9" stroke-linecap="round"/>
+  <path d="M226 48 L248 30 L252 54Z" fill="#ff3b30" stroke="#ff3b30" stroke-width="6" stroke-linejoin="round"/>
+  <text x="300" y="112" text-anchor="end" font-family="Impact, 'Arial Black', system-ui, sans-serif" font-size="40" font-weight="900" fill="#fff36b" stroke="#1a1208" stroke-width="5" paint-order="stroke">BROKE?!</text>
 </svg>

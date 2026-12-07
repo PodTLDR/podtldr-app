@@ -8,7 +8,8 @@ Changes in the 2026-12-08 review:
 
 - Headline: option 1 only. Options 2 and 3 promised podcasts or leaned on clickbait.
 - The watch / skim / skip verdict is featured. Every summary has one, and it is the "Read, then decide" payoff.
-- The hero shows a static sample summary card (HTML/CSS, a generic example), and "See a sample summary" scrolls to it.
+- The hero rotates three sample summaries (HTML/CSS, generic made-up channels), one per verdict. Each shows the video's clickbait title struck through, then what Pod TLDR says it's really about. "See a sample summary" scrolls to them.
+- Page order: hero, How it works, Install, the problem, Who it's for, then Why Pod TLDR last.
 - "No new subscription" applies to YouTube only. Podcast episodes without a feed transcript will need the user's own speech-to-text key, so the page doesn't claim it for podcasts.
 - "Works wherever you use Claude" became "claude.ai, the desktop app and Claude Code", with the exact install steps.
 - The coming-soon strip drops ChatGPT.
@@ -44,18 +45,19 @@ Pod TLDR reads the transcript for you. In a couple of minutes you get:
 
 Every summary is saved to your own library, so you can come back to it later.
 
-## Sample summary (hero)
+## Sample summaries (hero)
 
-A static card built in HTML/CSS, modeled on the library page's summary view. A generic example, not a real creator or real quotes:
+Three made-up videos, one per verdict, rotating every 8 seconds. Each card shows the clickbait title ("The title says", struck through), then "Pod TLDR says" with the verdict, the bottom line, three key ideas and four chapters.
 
-- Title: *Why interest rates move markets: a 2-hour primer*
-- Creator: *Example Finance Podcast* · 2 h 04 min
-- Verdict: **Skim it**
-- Bottom line: a long, friendly explainer of how central-bank rate decisions ripple into bonds, stocks and mortgages; the first hour covers the mechanics, the second is mostly listener Q&A.
-- Key ideas: (1) rates set the price of time; (2) markets move on surprises, not on the decision itself; (3) long-term rates follow expectations more than the central bank.
-- Chapters: 0:00 Intro, 6:12 What a rate decision changes, 38:40 Why markets react to surprises, 1:12:05 Listener Q&A.
-
----
+1. *Example Finance Podcast* · 2:04:18 · **Skim it**
+   - Title says: *The Fed Just BROKE Everything (Nobody Is Talking About This)*
+   - Bottom line: nothing broke; a friendly 2-hour primer on how rate decisions ripple into bonds, stocks and mortgages. The second hour is mostly listener Q&A.
+2. *Example Dev Channel* · 1:18:42 · **Watch it**
+   - Title says: *I Fired My Entire Team and Replaced Them With AI Agents*
+   - Bottom line: a careful six-month log of building with coding agents. Nobody was fired; agents help with tests and refactors and need a human for design and review.
+3. *Example Self-Help Show* · 48:15 · **Skip it**
+   - Title says: *This ONE Habit Will Change Your Life Forever*
+   - Bottom line: the habit is a 20-minute weekly review, explained in three minutes at 31:10; the rest is anecdotes and sponsor reads.
 
 ## How it works
 
