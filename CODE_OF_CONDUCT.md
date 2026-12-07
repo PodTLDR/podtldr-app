@@ -60,7 +60,7 @@ representative at an online or offline event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement at
-[info@podtldr.app](mailto:info@podtldr.app), the PodTLDR maintainers' address.
+[info@podtldr.app](mailto:info@podtldr.app), the Pod TLDR maintainers' address.
 Do not report conduct issues in a public issue.
 All complaints will be reviewed and investigated promptly and fairly.
 

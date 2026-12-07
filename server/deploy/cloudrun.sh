@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy the summarizer MCP server to Google Cloud Run.
+# Deploy the Pod TLDR MCP server to Google Cloud Run.
 #
 #   PROJECT=<gcp project id> server/deploy/cloudrun.sh
 #

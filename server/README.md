@@ -1,4 +1,4 @@
-# Summarizer MCP server
+# Pod TLDR MCP server
 
 A remote MCP server that owns the queue and the library of summaries. It stores and resolves; it never fetches a transcript or writes a summary. Those happen in the user's own Claude session, between `claim_next` and `save_summary`.
 

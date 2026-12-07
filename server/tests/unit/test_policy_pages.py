@@ -36,6 +36,9 @@ def test_policy_page(client, path, heading, other):
     assert f'href="{other}"' in r.text
     assert "<script" not in r.text and "noindex" not in r.text
     assert "info@podtldr.app" in r.text
+    # Google's brand check compares this with the sign-in app's name.
+    assert f"<title>{heading} · Pod TLDR</title>" in r.text
+    assert "PodTLDR" not in r.text
 
 
 def test_consent_page_links_policies(client):
