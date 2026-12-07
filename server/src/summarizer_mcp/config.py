@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8780
     service_name: str = "Pod TLDR"
+    # The public homepage (site/). The server's bare address redirects here.
+    homepage_url: str = "https://podtldr.app"
     log_level: str = "info"
     extra_allowed_hosts: list[str] = Field(default_factory=list)
     # Addresses of the reverse proxies whose X-Forwarded-* headers are trusted.
@@ -45,7 +47,7 @@ class Settings(BaseSettings):
     # every couple of minutes.
     watch_rate_per_minute: int = 30
 
-    @field_validator("public_base_url", "supabase_url")
+    @field_validator("public_base_url", "supabase_url", "homepage_url")
     @classmethod
     def _required_url(cls, v: str) -> str:
         return _http_url(v)

@@ -1,0 +1,5 @@
+# Cloudflare Pages path redirects. The policies live on the server (the consent page links
+# there); these make podtldr.app/privacy and /terms work too. www -> apex is a host
+# redirect, which _redirects can't express: it is a Cloudflare Redirect Rule (see README.md).
+/privacy https://mcp.podtldr.app/privacy 301
+/terms   https://mcp.podtldr.app/terms   301

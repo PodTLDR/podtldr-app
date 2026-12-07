@@ -30,7 +30,7 @@ from fastmcp.server.auth.providers.supabase import SupabaseProvider
 from fastmcp.server.dependencies import get_access_token
 from pydantic import Field
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from . import __version__
 from .config import Settings
@@ -977,6 +977,15 @@ def create_server(
 
     for name in docs:
         mcp.custom_route(f"/{name}", methods=["GET"])(policy_doc)
+
+    # The bare address has no page of its own: send people to the homepage (site/).
+    @mcp.custom_route("/", methods=["GET", "HEAD"])
+    async def home(request: Request) -> Response:
+        return RedirectResponse(
+            settings.homepage_url,
+            status_code=301,
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
 
     # The queue watcher's question. Not under /mcp, so FastMCP's sign-in does not cover
     # it: the device token is checked here. It answers one number and nothing else.

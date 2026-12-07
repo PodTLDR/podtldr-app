@@ -14,6 +14,7 @@ TOKENS = ROOT / "design" / "tokens.css"
 COPIES = [
     ROOT / "plugins" / "pod-tldr" / "page" / "index.html",
     ROOT / "server" / "src" / "summarizer_mcp" / "static" / "consent.css",
+    ROOT / "site" / "style.css",
 ]
 DECL = re.compile(r"(--[a-z0-9-]+)\s*:\s*([^;]+);")
 
