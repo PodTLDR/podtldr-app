@@ -1,5 +1,7 @@
 """The privacy and terms pages are public, self-contained and linked from the consent page."""
 
+from pathlib import Path
+
 import pytest
 from starlette.testclient import TestClient
 
@@ -52,3 +54,19 @@ def test_consent_fonts_are_served_from_the_server(client):
         assert font.status_code == 200
         assert font.headers["content-type"] == "font/woff2"
         assert font.content[:4] == b"wOF2"
+
+
+@pytest.mark.parametrize(
+    "path", ["/oauth/consent?authorization_id=abcdefgh", "/privacy", "/terms"]
+)
+def test_pages_have_the_logo_as_favicon(client, path):
+    assert '<link rel="icon" href="/oauth/static/favicon.svg"' in client.get(path).text
+
+
+def test_favicon_is_the_design_system_logo(client):
+    r = client.get("/oauth/static/favicon.svg")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("image/svg+xml")
+    logo = Path(__file__).resolve().parents[3] / "design" / "logo.svg"
+    if logo.exists():  # not in the server's Docker build context
+        assert r.content == logo.read_bytes()

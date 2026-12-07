@@ -123,6 +123,8 @@ DEFAULT_SUMMARY_LANGUAGE = "en"
 STATIC = {
     "consent.css": "text/css; charset=utf-8",
     "consent.js": "text/javascript; charset=utf-8",
+    # The logo from design/logo.svg, kept identical by tests/unit/test_policy_pages.py.
+    "favicon.svg": "image/svg+xml",
     "vendor/supabase-js-2.120.0.umd.js": "text/javascript; charset=utf-8",
     # Geist and Geist Mono (SIL Open Font License, vendor/geist.LICENSE), Latin, variable weight.
     "vendor/geist-5.3.0-latin-wght.woff2": "font/woff2",
