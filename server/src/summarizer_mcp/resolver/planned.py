@@ -4,6 +4,21 @@ Podcast RSS feeds are not here on purpose: an episode in a feed is named by the
 feed URL plus the episode's guid, which cannot be read off a link without
 fetching the feed. Bilibili's b23.tv short links need a redirect lookup, so
 they are not matched either.
+
+Thumbnails: none of these platforms has an image address that can be built
+from an id, so when a provider here becomes resolvable its ``resolve`` must
+set ``ItemMetadata.thumbnail_url`` from the platform's own metadata:
+
+* Apple Podcasts: ``artworkUrl600`` from the iTunes lookup API
+  (``https://itunes.apple.com/lookup?id=<episode>&entity=podcastEpisode``),
+  falling back to the show's artwork.
+* Xiaoyuzhou: the episode's cover image (falling back to the podcast's).
+* Bilibili: the video's cover (``pic`` in the view API).
+* Spotify: the episode's image from the oEmbed or Web API answer.
+
+Pass the address as the platform gives it. The server keeps only an https one
+(``models.thumbnail_url``) and stores none otherwise; an ``http:`` address is
+not upgraded.
 """
 
 from __future__ import annotations

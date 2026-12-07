@@ -38,6 +38,8 @@ def fake_youtube(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404, text="Not Found")
     if video_id.startswith("private"):
         return httpx.Response(401, text="Unauthorized")
+    if video_id.startswith("down"):
+        return httpx.Response(503, text="Unavailable")
     if video_id.startswith("hostile"):
         return httpx.Response(
             200,

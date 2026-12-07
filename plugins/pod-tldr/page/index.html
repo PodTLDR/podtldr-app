@@ -643,14 +643,22 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     var key = v.source || v.title || v.videoId, hue = hashHue(key);
     return h("span", { class: "thumb" + (size ? " " + size : ""), "aria-hidden": "true",
       style: "background:linear-gradient(135deg,hsl(" + hue + " 45% 36%),hsl(" + ((hue + 40) % 360) + " 50% 24%))" },
-      initials(v.source || v.title) || "\u25b6", thumb(v.videoId, size === "full"));
+      initials(v.source || v.title) || "\u25b6", thumb(v, size === "full"));
   }
 
-  // YouTube serves every video's thumbnail at a fixed address built from its ID; mqdefault is 16:9.
-  function thumb(id, large) {
-    if (!/^[\w-]{11}$/.test(id || "")) return null;
-    return h("img", { src: "https://i.ytimg.com/vi/" + id + "/" + (large ? "hqdefault" : "mqdefault") + ".jpg", alt: "", loading: "lazy",
+  // The server's thumbnail_url first (any platform), then the YouTube address built from the ID
+  // (YouTube serves every video's thumbnail there; mqdefault is 16:9), else none and the drawn tile shows.
+  function thumb(v, large) {
+    var src = thumbUrl(v.thumbUrl);
+    if (!src && /^[\w-]{11}$/.test(v.videoId || "")) src = "https://i.ytimg.com/vi/" + v.videoId + "/" + (large ? "hqdefault" : "mqdefault") + ".jpg";
+    if (!src) return null;
+    return h("img", { src: src, alt: "", loading: "lazy",
       decoding: "async", referrerpolicy: "no-referrer", onerror: function () { this.remove(); } });
+  }
+
+  // It goes into <img src>: only an https:// address, never http:, data: or javascript:.
+  function thumbUrl(u) {
+    return typeof u === "string" && u.length <= 2048 && /^https:\/\/[^\s"'<>\\]+$/.test(u) ? u : "";
   }
 
   function badge(r, lg) { return r ? h("span", { class: "badge " + r + (lg ? " lg" : ""), text: RATINGS[r] }) : null; }
@@ -732,7 +740,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     var it = r && r.item;
     if (!it || typeof it !== "object" || it.platform !== "youtube" || !ID_RE.test(it.platform_id || "")) return null;
     return {
-      itemId: str(it.item_id, 64), videoId: it.platform_id, url: watchUrl(it.platform_id),
+      itemId: str(it.item_id, 64), videoId: it.platform_id, url: watchUrl(it.platform_id), thumbUrl: thumbUrl(it.thumbnail_url),
       title: str(it.title, 160) || "Untitled video", source: str(it.creator, 160),
       createdAt: str(r.summarized_at, 40), rating: RATINGS[r.rating] ? r.rating : "",
       bottomLine: str(r.bottom_line, 1800),
@@ -747,6 +755,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     var yt = it.platform === "youtube" && ID_RE.test(it.platform_id || "");
     return {
       itemId: str(it.item_id, 64), videoId: yt ? it.platform_id : "", url: yt ? watchUrl(it.platform_id) : "",
+      thumbUrl: thumbUrl(it.thumbnail_url),
       status: ["processing", "failed"].indexOf(e.state) >= 0 ? e.state : "queued",
       requestedAt: str(e.requested_at, 40), title: str(it.title, 160) || (yt ? "" : str(it.platform_id, 160)),
       error: str(e.error, 300), stalled: e.lease_expired === true, hasSummary: e.has_summary === true
@@ -1163,7 +1172,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
         h("button", { class: "btn small" + (failed ? " ghost danger" : ""), type: "button", text: q.hasSummary ? "Remove…" : "Remove", onclick: function () { removeQueued(q); } })) : null;
       return h("li", { class: "qrow" },
         h("div", { class: "qmain" },
-          tile({ title: q.title, videoId: q.videoId || "?", source: "" }, "sm"),
+          tile({ title: q.title, videoId: q.videoId || "?", thumbUrl: q.thumbUrl, source: "" }, "sm"),
           h("div", { class: "qbody" },
             q.url ? h("a", { class: "qtitle clamp1", href: q.url, target: "_blank", rel: "noopener", style: "color:inherit;text-decoration:none", text: label })
               : h("span", { class: "qtitle clamp1", text: label }),

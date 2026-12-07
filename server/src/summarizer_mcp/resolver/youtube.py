@@ -19,6 +19,9 @@ from .base import (
 VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _PATH_KINDS = ("shorts", "live", "embed", "v", "e")
 OEMBED_URL = "https://www.youtube.com/oembed"
+# YouTube serves every video's thumbnail at a fixed address; mqdefault is 16:9.
+# The library page and the backfill migration build the same address.
+THUMBNAIL_URL = "https://i.ytimg.com/vi/{}/mqdefault.jpg"
 CHANNEL_URL = re.compile(
     r"^https://www\.youtube\.com/(?:@[\w.-]{1,100}|channel/UC[\w-]{22}|c/[\w.-]{1,100}|user/[\w.-]{1,100})$"
 )
@@ -77,9 +80,11 @@ class YouTubeProvider:
             raise ResolveError(f"YouTube did not answer ({type(e).__name__})") from e
         if r.status_code in (400, 404):
             raise ItemNotFound("YouTube has no video with this id")
+        # Built from the id, not taken from oEmbed: the same address whatever oEmbed says.
+        thumbnail = THUMBNAIL_URL.format(match.platform_id)
         if r.status_code in (401, 403):
             # Private, or embedding switched off. The video exists; it just has no public card.
-            return ItemMetadata()
+            return ItemMetadata(thumbnail_url=thumbnail)
         if r.status_code != 200:
             raise ResolveError(f"YouTube answered {r.status_code}")
         try:
@@ -92,4 +97,5 @@ class YouTubeProvider:
             title=clean_text(data.get("title"), 500),
             creator=clean_text(data.get("author_name"), 300),
             creator_url=channel_url(data.get("author_url")),
+            thumbnail_url=thumbnail,
         )
