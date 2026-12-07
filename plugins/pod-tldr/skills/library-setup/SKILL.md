@@ -59,8 +59,23 @@ Then go on: the page can be published before the connector exists.
 
 ## 2. Publish the library page
 
-If `get_settings` returned a `page_url`, ask whether to keep that page or
-publish a new one. If they keep it, skip to step 4.
+If `get_settings` returned a `page_url`, the user already has a library page.
+Ask what to do with it, offering these options in this order:
+
+1. **Update existing library page in place (Recommended)**: republish the
+   plugin's latest page to the same link, so bookmarks and shares keep
+   working.
+2. **Keep existing as is**: leave the page unchanged. Skip to step 4.
+3. **Publish a new one**: a new page with a new link, saved in step 3. The
+   old page stays until the user deletes it.
+
+To update in place, first read the existing artifact with the Artifact tool
+(`action: "read"`, `url` set to `page_url`): a republish is refused without
+that read. If the read fails (the page was deleted, or this account cannot
+edit it), tell the user and offer to publish a new one instead. Otherwise
+follow the rest of this step, publishing with `url` set to `page_url` and
+the same `capabilities`, and leave out `icon` so the page keeps its own. The
+link does not change, so skip step 3.
 
 The page is bundled with the plugin. The Artifact tool only publishes files
 under the working directory or your scratchpad directory, so copy it first:
