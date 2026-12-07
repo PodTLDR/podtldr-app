@@ -8,7 +8,7 @@ Changes in the 2026-12-08 review:
 
 - Headline: option 1 only. Options 2 and 3 promised podcasts or leaned on clickbait.
 - The watch / skim / skip verdict is featured. Every summary has one, and it is the "Read, then decide" payoff.
-- The hero rotates three sample summaries (HTML/CSS, generic made-up channels), one per verdict. Each shows the video's clickbait title struck through, then what Pod TLDR says it's really about. "See a sample summary" scrolls to them.
+- The hero rotates three sample summaries (HTML/CSS, generic made-up channels), one per verdict. The first shows a clickbait title struck through, then what Pod TLDR says it's really about; the other two have plain titles. "See a sample summary" scrolls to them.
 - The hero says it's free, in one line under the subheadline: "**Free.** It runs on your own Claude plan, so there's nothing extra to pay." Pod TLDR charges nothing; the summaries use the user's own Claude plan.
 - Page order: hero, How it works, Install, the problem, Who it's for, then Why Pod TLDR last.
 - "No new subscription" applies to YouTube only. Podcast episodes without a feed transcript will need the user's own speech-to-text key, so the page doesn't claim it for podcasts.
@@ -50,16 +50,16 @@ Every summary is saved to your own library, so you can come back to it later.
 
 ## Sample summaries (hero)
 
-Three made-up videos, one per verdict, rotating every 8 seconds. Each card shows the clickbait title ("The title says", struck through), then "Pod TLDR says" with the verdict, the bottom line, three key ideas and four chapters.
+Three made-up videos, one per verdict, rotating every 8 seconds. Only the first card shows a clickbait title ("The title says", struck through); the others have plain titles. Every card has "Pod TLDR says" with the verdict, the bottom line, three key ideas and four chapters.
 
 1. *Example Finance Podcast* · 2:04:18 · **Skim it**
    - Title says: *The Fed Just BROKE Everything (Nobody Is Talking About This)*
    - Bottom line: nothing broke; a friendly 2-hour primer on how rate decisions ripple into bonds, stocks and mortgages. The second hour is mostly listener Q&A.
 2. *Example Dev Channel* · 1:18:42 · **Watch it**
-   - Title says: *I Fired My Entire Team and Replaced Them With AI Agents*
-   - Bottom line: a careful six-month log of building with coding agents. Nobody was fired; agents help with tests and refactors and need a human for design and review.
+   - Title: *Six months of building with coding agents: what worked*
+   - Bottom line: a careful log of building with coding agents; agents help with tests and refactors and need a human for design and review.
 3. *Example Self-Help Show* · 48:15 · **Skip it**
-   - Title says: *This ONE Habit Will Change Your Life Forever*
+   - Title: *My weekly review, and ten years of trying habits*
    - Bottom line: the habit is a 20-minute weekly review, explained in three minutes at 31:10; the rest is anecdotes and sponsor reads.
 
 ## How it works

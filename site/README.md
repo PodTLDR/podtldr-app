@@ -10,7 +10,7 @@ The copy follows [`docs/marketing/home-page-copy.md`](../docs/marketing/home-pag
 | `style.css` | Its styles. The tokens are copies of `design/tokens.css`, checked by `tests/plugin/test_design_tokens.py`. |
 | `fonts/` | Geist and Geist Mono (Latin, variable weight, SIL Open Font License), copies of the server's `static/vendor/` files. |
 | `samples.js` | Rotates the three sample summaries in the hero: dots to pick one, pauses on hover or focus, and stays still for reduced motion. |
-| `thumb-*.svg` | Original clickbait-style thumbnails for the sample summaries (not real channels). |
+| `thumb-*.svg` | Original thumbnails for the sample summaries (not real channels); only `thumb-rates.svg` is clickbait-style. |
 | `favicon.svg`, `favicon.ico` | Copies of `design/logo.svg` and the server's `favicon.ico`. |
 | `_headers` | Security headers and font caching. |
 | `_redirects` | `/privacy` and `/terms` go to the server's pages on `mcp.podtldr.app`. |
