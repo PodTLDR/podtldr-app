@@ -16,6 +16,8 @@ import secrets
 import socket
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlparse
 
@@ -116,9 +118,7 @@ def settings() -> Settings:
         pytest.skip(
             f"local Supabase stack is not reachable at {base.supabase_url}: {e}"
         )
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
+    port = free_port()
     return base.model_copy(
         update={
             "port": port,
@@ -130,8 +130,15 @@ def settings() -> Settings:
     )
 
 
-@pytest.fixture(scope="session")
-def server(settings: Settings):
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@contextmanager
+def serve(settings: Settings) -> Iterator[None]:
+    """Run the server on 127.0.0.1:settings.port until the block ends."""
     app = create_asgi(
         settings,
         registry=default_registry(fake_dns),
@@ -147,9 +154,17 @@ def server(settings: Settings):
         if time.time() > deadline:
             raise RuntimeError("server did not start")
         time.sleep(0.05)
-    yield settings.public_base_url
-    srv.should_exit = True
-    thread.join(timeout=10)
+    try:
+        yield
+    finally:
+        srv.should_exit = True
+        thread.join(timeout=10)
+
+
+@pytest.fixture(scope="session")
+def server(settings: Settings):
+    with serve(settings):
+        yield settings.public_base_url
 
 
 @dataclass

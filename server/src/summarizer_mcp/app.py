@@ -1131,9 +1131,15 @@ def create_asgi(settings: Settings | None = None, **kwargs: Any):
     settings = settings or Settings()
     mcp = create_server(settings, **kwargs)
     # Stateless: no session survives a request, so any replica or restart can answer.
+    # FastMCP ignores allowed_hosts unless host_origin_protection is on (its default
+    # is off). On, its guard runs ahead of the auth middleware and every route, so
+    # an unknown Host is answered 421 before any sign-in or token check. FastMCP
+    # also always accepts localhost, 127.0.0.1 and ::1 (the container health check
+    # uses those).
     return mcp.http_app(
         path="/mcp",
         stateless_http=True,
         json_response=True,
+        host_origin_protection=True,
         allowed_hosts=settings.allowed_hosts,
     )
