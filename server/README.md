@@ -174,7 +174,7 @@ server/
     store.py       database calls through PostgREST
     models.py      input and output shapes, summary normaliser
     resolver/      link providers: youtube (full), planned platforms (matching only)
-    static/        consent page; supabase-js 2.120.0 vendored from npm, not loaded from a CDN
+    static/        consent page; supabase-js 2.120.0 and the Geist 5.3.0 fonts vendored from npm, not loaded from a CDN
   tests/unit/           resolver and validation
   tests/integration/    two users against the local stack
 supabase/

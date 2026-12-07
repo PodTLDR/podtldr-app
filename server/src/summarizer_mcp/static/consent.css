@@ -1,7 +1,10 @@
 /* Sign-in, consent, privacy and terms pages. Styled from the Pod TLDR design system
    (design/README.md); the token values below are copies of design/tokens.css and are
    checked against it by tests/plugin/test_design_tokens.py. The page's security policy
-   allows no outside fonts or inline styles, so Geist is used only where it's installed. */
+   allows no outside fonts or inline styles, so Geist is served from vendor/ (Latin only;
+   other scripts fall back to the system font). */
+@font-face { font-family: Geist; src: url("/oauth/static/vendor/geist-5.3.0-latin-wght.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("/oauth/static/vendor/geist-mono-5.3.0-latin-wght.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 :root {
   --bg: #f6f5f0; --surface: #fffefa; --sunken: #eceae3; --line: #e3e1d8;
   --ink: #1b1f1c; --muted: #5e655f;

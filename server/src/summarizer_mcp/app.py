@@ -124,6 +124,9 @@ STATIC = {
     "consent.css": "text/css; charset=utf-8",
     "consent.js": "text/javascript; charset=utf-8",
     "vendor/supabase-js-2.120.0.umd.js": "text/javascript; charset=utf-8",
+    # Geist and Geist Mono (SIL Open Font License, vendor/geist.LICENSE), Latin, variable weight.
+    "vendor/geist-5.3.0-latin-wght.woff2": "font/woff2",
+    "vendor/geist-mono-5.3.0-latin-wght.woff2": "font/woff2",
 }
 
 
@@ -918,7 +921,7 @@ def create_server(
     # ---------------------------------------------------------------- pages
 
     csp = (
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; "
         f"connect-src {settings.supabase_origin}; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
     )
     page_headers = {

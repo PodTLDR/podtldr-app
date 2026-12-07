@@ -40,3 +40,15 @@ def test_consent_page_links_policies(client):
     page = client.get("/oauth/consent?authorization_id=abcdefgh").text
     assert 'href="/privacy"' in page and 'href="/terms"' in page
     assert client.get("/oauth/static/privacy.html").status_code == 404
+
+
+def test_consent_fonts_are_served_from_the_server(client):
+    page = client.get("/oauth/consent?authorization_id=abcdefgh")
+    assert "font-src 'self'" in page.headers["content-security-policy"]
+    css = client.get("/oauth/static/consent.css").text
+    for name in ("geist-5.3.0-latin-wght.woff2", "geist-mono-5.3.0-latin-wght.woff2"):
+        assert f"/oauth/static/vendor/{name}" in css
+        font = client.get(f"/oauth/static/vendor/{name}")
+        assert font.status_code == 200
+        assert font.headers["content-type"] == "font/woff2"
+        assert font.content[:4] == b"wOF2"

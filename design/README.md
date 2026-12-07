@@ -41,7 +41,7 @@ Every text pair passes WCAG AA (4.5:1) in both themes. Ratings are told apart by
 
 ## Type
 
-**Geist** for everything, **Geist Mono** for counts, clock times, durations and keyboard keys (`font-variant-numeric: tabular-nums`). Where Geist can't load, as on the server pages, whose security policy allows no outside fonts, the stack falls back to the system UI font.
+**Geist** for everything, **Geist Mono** for counts, clock times, durations and keyboard keys (`font-variant-numeric: tabular-nums`). The library page loads both from Google Fonts. The server pages can't, because their security policy allows no outside fonts, so the server serves its own copies (`server/src/summarizer_mcp/static/vendor/geist-*.woff2`, Latin, variable weight, SIL Open Font License). Anything outside Latin falls back to the system UI font.
 
 | Role | Size / weight | Notes |
 |---|---|---|
