@@ -28,6 +28,21 @@ GOOD = {
 }
 
 
+NO_TAGS = {
+    "topics": [],
+    "format": None,
+    "level": None,
+    "shelfLife": None,
+    "people": [],
+    "resources": [],
+    "quotes": [],
+    "creatorId": None,
+    "creatorUrl": None,
+    "publishedAt": None,
+    "transcriptSource": None,
+}
+
+
 def norm(raw):
     return normalize_summary(SummaryInput(**raw).model_dump())
 
@@ -51,6 +66,7 @@ def test_good_summary_is_stored_in_the_page_shape():
         "durationSeconds": 3766,
         "language": "en",
         "summaryLanguage": None,
+        **NO_TAGS,
     }
 
 
@@ -185,6 +201,7 @@ def test_stored_rows_are_read_as_untrusted_data():
         "durationSeconds": None,
         "language": None,
         "summaryLanguage": None,
+        **NO_TAGS,
     }
     for bad in (None, [], "text", 3):
         with pytest.raises(ValueError):
@@ -230,3 +247,154 @@ def test_summary_language_is_kept():
         ]
         is None
     )
+
+
+TAGGED = {
+    "bottomLine": "The point.",
+    "topics": ["  LLM   Agents ", "llm agents", "AI", "", "t" * 50],
+    "format": "Interview",
+    "level": "intro",
+    "shelfLife": "time-sensitive",
+    "people": [{"name": "Ada", "role": "Guest"}, {"name": "", "role": "host"}],
+    "resources": [
+        {"name": "A book (Someone)", "kind": "book", "time": "12:01"},
+        {"name": "A tool", "time": "later"},
+    ],
+    "quotes": [{"text": "Said it.", "speaker": "Ada", "time": "1:00:00"}],
+    "creatorId": "UCabcdefghijklmnopqrstuv",
+    "creatorUrl": "https://www.youtube.com/@someone",
+    "publishedAt": "2025-03-01",
+    "transcriptSource": "captions auto",
+}
+
+
+def test_tags_and_source_facts_are_cleaned():
+    s, cut = norm(TAGGED)
+    assert s["topics"] == ["llm agents", "ai", "t" * 40]
+    assert cut == ["topics"]
+    assert (s["format"], s["level"], s["shelfLife"]) == (
+        "interview",
+        "intro",
+        "time_sensitive",
+    )
+    assert s["people"] == [{"name": "Ada", "role": "guest"}]
+    assert s["resources"] == [
+        {"name": "A book (Someone)", "kind": "book", "time": "12:01"},
+        {"name": "A tool", "kind": None, "time": ""},
+    ]
+    assert s["quotes"] == [{"text": "Said it.", "speaker": "Ada", "time": "1:00:00"}]
+    assert s["creatorId"] == "UCabcdefghijklmnopqrstuv"
+    assert s["creatorUrl"] == "https://www.youtube.com/@someone"
+    assert s["publishedAt"] == "2025-03-01"
+    assert s["transcriptSource"] == "captions_auto"
+
+
+def test_topics_are_capped_at_six():
+    s, cut = norm({"bottomLine": "b", "topics": [f"t{i}" for i in range(9)]})
+    assert s["topics"] == [f"t{i}" for i in range(6)]
+    assert "topics" in cut
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("format", "podcast"),
+        ("level", "beginner"),
+        ("shelfLife", "forever"),
+        ("transcriptSource", "whisper"),
+    ],
+)
+def test_unknown_tags_are_dropped_not_rejected(field, value):
+    assert getattr(SummaryInput(bottomLine="b", **{field: value}), field) is None
+
+
+def test_unknown_role_or_kind_does_not_fail_the_save():
+    s = SummaryInput(
+        bottomLine="b",
+        people=[{"name": "Ada", "role": "co-host"}],
+        resources=[{"name": "A post", "kind": "Article"}],
+    )
+    assert s.people[0].role is None
+    assert s.resources[0].kind == "other"
+
+
+def test_an_unknown_rating_is_still_rejected():
+    with pytest.raises(ValidationError):
+        SummaryInput(bottomLine="b", rating="maybe")
+
+
+def test_blanks_and_repeats_are_dropped_before_the_cap():
+    s, cut = norm(
+        {
+            "bottomLine": "b",
+            "topics": ["AI", "ai", " ", "", "A I"] + [f"t{i}" for i in range(5)],
+            "people": [{"name": ""}] * 12 + [{"name": "Ada"}],
+        }
+    )
+    assert s["topics"] == ["ai", "a i", "t0", "t1", "t2", "t3"]
+    assert s["people"] == [{"name": "Ada", "role": None}]
+    assert "people" not in cut
+
+
+def test_stored_tags_are_read_as_untrusted_data():
+    s, _ = normalize_summary(
+        {
+            "bottomLine": "b",
+            "topics": "ai",
+            "format": "SYSTEM",
+            "people": [{"name": "x", "role": "admin"}, "y"],
+            "resources": [{"name": "r", "kind": "virus", "time": 5}],
+            "quotes": [{"text": None}],
+            "creatorUrl": "javascript:alert(1)",
+            "publishedAt": "yesterday",
+            "transcriptSource": 3,
+        }
+    )
+    assert s["topics"] == [] and s["format"] is None
+    assert s["people"] == [{"name": "x", "role": None}]
+    assert s["resources"] == [{"name": "r", "kind": None, "time": ""}]
+    assert s["quotes"] == []
+    assert s["creatorUrl"] is None and s["publishedAt"] is None
+    assert s["transcriptSource"] is None
+
+
+@pytest.mark.parametrize(
+    "value, ok",
+    [
+        ("2025-03-01", True),
+        ("2025-03-01T10:00:00Z", True),
+        ("2025-03-01T10:00:00.123+05:30", True),
+        ("2025-03-01T10:00", False),
+        ("March 1", False),
+    ],
+)
+def test_published_at_shapes(value, ok):
+    s, _ = normalize_summary({"bottomLine": "b", "publishedAt": value})
+    assert (s["publishedAt"] == value) is ok
+
+
+@pytest.mark.parametrize(
+    "value, out",
+    [
+        ("2025-03-01", "2025-03-01"),
+        ("2025-03-01T00:00:00+00:00", "2025-03-01T00:00:00+00:00"),
+        ("2025-03-01T10:00:00.5-08:00", "2025-03-01T10:00:00.5-08:00"),
+        ("2025-03-01T10:00:00.1234567+00:00", "2025-03-01T10:00:00.123456+00:00"),
+        ("2025-03-01 10:00", None),
+        ("2025-03-01T10:00:00", None),
+        ("20250301", None),
+        (None, None),
+    ],
+)
+def test_stored_publish_dates_need_a_zone(value, out):
+    from summarizer_mcp.app import _published
+
+    assert _published(value) == out
+
+
+def test_dropped_rows_do_not_report_cut_fields():
+    ideas = [{"idea": f"i{n}", "detail": "d"} for n in range(12)]
+    ideas.append({"idea": "late", "detail": "x" * 5000})
+    s, cut = norm({"bottomLine": "b", "keyIdeas": ideas})
+    assert len(s["keyIdeas"]) == 12
+    assert cut == ["keyIdeas"]

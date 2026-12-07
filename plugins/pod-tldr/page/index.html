@@ -170,6 +170,12 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
 .ideas { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; }
 .ideas li { max-width: 68ch; padding-left: 14px; border-left: 2px solid var(--accent); }
 .ideas strong { display: block; font-weight: 600; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag { border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 2px 10px; font-size: 0.8rem; cursor: pointer; }
+.refs { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; max-width: 68ch; font-size: 0.92rem; }
+.refs .k { color: var(--muted); font-size: 0.8rem; }
+.quote { margin: 0; padding-left: 14px; border-left: 2px solid var(--line); max-width: 68ch; font-style: italic; }
+.quote cite { display: block; font-style: normal; font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
 details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem; padding: 4px 0; }
 .timeline { display: grid; grid-template-columns: max-content minmax(0, 1fr); border-top: 1px solid var(--line); margin-top: 8px; }
 .timeline > * { padding: 8px 0; border-bottom: 1px solid var(--line); }
@@ -253,8 +259,9 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     <section class="sec" aria-label="Library">
       <div class="sec-head"><h2 id="lib-h">Library</h2></div>
       <div class="tools" id="tools" hidden>
-        <input type="search" id="q" placeholder="Search titles, channels, ideas" aria-label="Search the library">
+        <input type="search" id="q" placeholder="Search titles, channels, ideas, topics" aria-label="Search the library">
         <select id="chan" aria-label="Filter by channel"></select>
+        <select id="topic" aria-label="Filter by topic"></select>
       </div>
       <div class="chips" id="chips" hidden></div>
       <ul class="shelf" id="shelf"></ul>
@@ -286,12 +293,21 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
   var LIBRARY_POLL_MS = 60000;
   var PAGE_SIZE = 50;
   var RATINGS = { watch: "Worth watching", skim: "Skim it", skip: "Skip it" };
+  // The server's fixed choices (models.py). Labels are what the page shows.
+  var FORMATS = { interview: "Interview", conversation: "Conversation", lecture: "Lecture", tutorial: "Tutorial", news: "News",
+    review: "Review", commentary: "Commentary", debate: "Debate", panel: "Panel", documentary: "Documentary", story: "Story", other: "Other" };
+  var LEVELS = { intro: "Intro level", intermediate: "Intermediate", expert: "Expert level" };
+  var SHELF = { evergreen: "Evergreen", time_sensitive: "Time-sensitive" };
+  var ROLES = { host: "host", guest: "guest", speaker: "speaker", mentioned: "mentioned" };
+  var KINDS = { book: "book", paper: "paper", tool: "tool", product: "product", website: "website", other: "" };
+  var DATE_RE = /^\d{4}-\d{2}-\d{2}/;
   var ID_RE = /^[A-Za-z0-9_-]{11}$/;
   var LANG_RE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;   // the server's language-tag rule
 
   var state = { saved: [], extra: [], nextCursor: null, total: 0, queue: [], session: {}, summaries: {},
     loaded: false, queueLoaded: false, conn: null, stale: false, selected: null, busy: false,
-    hiddenIds: {}, knownIds: null, filter: { q: "", chan: "", rating: "" } };
+    hiddenIds: {}, knownIds: null, filter: { q: "", chan: "", rating: "", topic: "" },
+    topicView: null };   // with a topic chosen: the server's list of entries with that tag
   var mcp = null, sample = null, sampleChecked = false, ctl = null, watching = false;
   // room: only for "Summarize now", which hands a run_queue request to the viewer's own Claude
   // beside this page. canSend is the platform's last answer to canSendToClaudeSession().
@@ -375,6 +391,15 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
   }
 
   function str(v, max) { return typeof v === "string" ? v.trim().slice(0, max) : ""; }
+  function pick(v, choices) { var k = str(v, 30).toLowerCase().replace(/[- ]/g, "_"); return Object.prototype.hasOwnProperty.call(choices, k) ? k : ""; }
+  function topicList(v) {
+    var out = [];
+    (Array.isArray(v) ? v : []).forEach(function (t) {
+      t = str(t, 40).toLowerCase().replace(/\s+/g, " ");
+      if (t && out.indexOf(t) < 0 && out.length < 6) out.push(t);
+    });
+    return out;
+  }
 
   function normalize(d, m) {
     if (!d || typeof d !== "object" || Array.isArray(d)) throw { code: "invalid_json" };
@@ -391,6 +416,18 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     if (!RATINGS[rating]) rating = "";
     if (!bottomLine && !keyIdeas.length) throw { code: "invalid_json" };
     var lang = str(d.summaryLanguage, 35);
+    var people = (Array.isArray(d.people) ? d.people : []).slice(0, 12).map(function (r) {
+      return { name: str(r && r.name, 100), role: pick(r && r.role, ROLES) };
+    }).filter(function (r) { return r.name; });
+    var resources = (Array.isArray(d.resources) ? d.resources : []).slice(0, 20).map(function (r) {
+      var t = str(r && r.time, 10);
+      return { name: str(r && r.name, 200), kind: pick(r && r.kind, KINDS), time: TS.test(t) ? t : "" };
+    }).filter(function (r) { return r.name; });
+    var quotes = (Array.isArray(d.quotes) ? d.quotes : []).slice(0, 3).map(function (r) {
+      var t = str(r && r.time, 10);
+      return { text: str(r && r.text, 300), speaker: str(r && r.speaker, 100), time: TS.test(t) ? t : "" };
+    }).filter(function (r) { return r.text; });
+    var published = str(d.publishedAt, 40);
     return {
       videoId: m.videoId,
       url: "https://www.youtube.com/watch?v=" + m.videoId,
@@ -399,7 +436,9 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
       createdAt: new Date().toISOString(),
       transcriptChars: m.chars,
       summary: { bottomLine: bottomLine, timeline: timeline, keyIdeas: keyIdeas, verdict: str(d.verdict, 1200), rating: rating, flags: flags,
-        summaryLanguage: LANG_RE.test(lang) ? lang : "" }
+        summaryLanguage: LANG_RE.test(lang) ? lang : "",
+        topics: topicList(d.topics), format: pick(d.format, FORMATS), level: pick(d.level, LEVELS), shelfLife: pick(d.shelfLife, SHELF),
+        people: people, resources: resources, quotes: quotes, publishedAt: DATE_RE.test(published) ? published : "" }
     };
   }
 
@@ -422,6 +461,13 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
       '- "verdict": string. One to three sentences on who should watch it and what to keep in mind.',
       '- "summaryLanguage": string. The language you wrote this summary in, as a tag such as "en", "es" or "zh-Hans".',
       '- "flags": array of strings, possibly empty. Things the viewer should know that the video does not say about itself: a title that does not match the content, repeated or out-of-order sections, signs the material is dated, heavy promotion.',
+      '- "topics": array of 3 to 6 subject tags, lowercase, a few words each, such as "llm agents" or "interest rates".',
+      '- "format": one of ' + Object.keys(FORMATS).map(function (k) { return JSON.stringify(k); }).join(", ") + '.',
+      '- "level": one of "intro", "intermediate" or "expert": how much the audience is expected to know already.',
+      '- "shelfLife": "evergreen", or "time_sensitive" if it is about news, prices, releases or other things that date quickly.',
+      '- "people": array of up to 12 objects {"name": string, "role": one of "host", "guest", "speaker", "mentioned"} for people who speak or are discussed at length. Only names the material makes clear.',
+      '- "resources": array, possibly empty, of up to 20 objects {"name": string, "kind": one of "book", "paper", "tool", "product", "website", "other", "time": string} for things recommended or cited. "name" includes the author if given; "time" as in "timeline", or "".',
+      '- "quotes": array of up to 3 objects {"text": string, "speaker": string, "time": string}: notable lines said word for word. Possibly empty.',
       "",
       "Use only what the material supports. Be specific: name the tools, methods, numbers and examples used. Write plain sentences with no Markdown.",
       "",
@@ -449,6 +495,22 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
       s.keyIdeas.forEach(function (r) { out.push("- " + (r.idea ? (md ? "**" + r.idea + "**: " : r.idea + ": ") : "") + r.detail); });
       out.push("");
     }
+    if (s.topics && s.topics.length) out.push((md ? "**Topics:** " : "Topics: ") + s.topics.join(", "), "");
+    if (s.people && s.people.length) {
+      out.push(md ? "## People" : "People");
+      s.people.forEach(function (r) { out.push("- " + r.name + (r.role ? " (" + r.role + ")" : "")); });
+      out.push("");
+    }
+    if (s.resources && s.resources.length) {
+      out.push(md ? "## Mentioned" : "Mentioned");
+      s.resources.forEach(function (r) { out.push("- " + (r.time ? r.time + " " : "") + r.name + (KINDS[r.kind] ? " (" + KINDS[r.kind] + ")" : "")); });
+      out.push("");
+    }
+    if (s.quotes && s.quotes.length) {
+      out.push(md ? "## Quotes" : "Quotes");
+      s.quotes.forEach(function (r) { out.push((md ? "> " : "") + "\u201c" + r.text + "\u201d" + (r.speaker ? " \u2014 " + r.speaker : "") + (r.time ? " (" + r.time + ")" : "")); });
+      out.push("");
+    }
     if (s.timeline.length) {
       out.push(md ? "## Chapters" : "Chapters");
       s.timeline.forEach(function (r) {
@@ -463,7 +525,16 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
   function fmtDate(iso) {
     var d = new Date(iso);
     if (isNaN(d)) return "";
-    return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+    // A bare date is a calendar day, not UTC midnight: show that day wherever the viewer is.
+    var o = { day: "numeric", month: "short", year: "numeric" };
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) o.timeZone = "UTC";
+    return d.toLocaleDateString(undefined, o);
+  }
+
+  // A publish date: the server returns a day-only date as UTC midnight, so show that as the day too.
+  function fmtPublished(iso) {
+    var m = /^(\d{4}-\d{2}-\d{2})T00:00(?::00(?:\.0+)?)?(?:Z|\+00:00)$/.exec(iso);
+    return fmtDate(m ? m[1] : iso);
   }
 
   function ago(iso) {
@@ -543,7 +614,9 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
       itemId: str(it.item_id, 64), videoId: it.platform_id, url: watchUrl(it.platform_id),
       title: str(it.title, 160) || "Untitled video", source: str(it.creator, 160),
       createdAt: str(r.summarized_at, 40), rating: RATINGS[r.rating] ? r.rating : "",
-      bottomLine: str(r.bottom_line, 1800)
+      bottomLine: str(r.bottom_line, 1800),
+      format: pick(r.format, FORMATS), topics: topicList(r.topics),
+      publishedAt: DATE_RE.test(str(it.published_at, 40)) ? str(it.published_at, 40) : ""
     };
   }
 
@@ -600,6 +673,8 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     if (!state.extra.length) state.nextCursor = typeof p.next_cursor === "string" ? p.next_cursor : null;
     state.loaded = true; state.stale = false;
     if (state.conn && state.conn.code !== "tool_error") state.conn = null;
+    // Keep a chosen topic's list current too: new summaries with that tag, and edits.
+    if (state.topicView && !state.topicView.loading) fetchTopic(false, true);
   }
 
   function setQueue(p) {
@@ -643,7 +718,49 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     }, { refetchInterval: QUEUE_POLL_MS });
   }
 
+  // A topic filter asks the server, so it covers the whole library, not just the pages loaded.
+  function setTopic(t) {
+    state.filter.topic = t || "";
+    state.topicView = t ? { topic: t, list: [], cursor: null, loading: true } : null;
+    renderLibrary();
+    if (t) fetchTopic(false);
+  }
+
+  // more: the next page. refresh: the first page again, merged into what is shown,
+  // without moving the cursor of pages already loaded.
+  async function fetchTopic(more, refresh) {
+    var tv = state.topicView;
+    if (!tv || (more && !tv.cursor)) return;
+    var args = { limit: PAGE_SIZE, topic: tv.topic };
+    if (more) args.cursor = tv.cursor;
+    tv.loading = true;
+    try {
+      var p = await call("list_library", args) || {};
+      if (state.topicView !== tv) return;   // the filter changed meanwhile
+      var rows = (Array.isArray(p.entries) ? p.entries : []).map(fromLibrary).filter(Boolean);
+      if (refresh) {
+        var fresh = {};
+        rows.forEach(function (v) { fresh[v.videoId] = v; });
+        // The first page is replaced by what the server says now; rows from later pages stay.
+        var rest = tv.list.slice(PAGE_SIZE);
+        tv.list = rows.concat(rest.filter(function (v) { return !fresh[v.videoId]; }));
+        if (!rest.length) tv.cursor = typeof p.next_cursor === "string" ? p.next_cursor : null;
+      } else {
+        var have = {};
+        tv.list.forEach(function (v) { have[v.videoId] = true; });
+        rows.forEach(function (v) { if (!have[v.videoId]) tv.list.push(v); });
+        tv.cursor = typeof p.next_cursor === "string" ? p.next_cursor : null;
+      }
+    } catch (e) {
+      if (state.topicView === tv && !refresh) toast(errorText(e, "Couldn't load summaries for that topic."));
+    } finally {
+      tv.loading = false;
+      if (state.topicView === tv) renderLibrary();
+    }
+  }
+
   async function loadMore() {
+    if (state.topicView) { fetchTopic(true); return; }
     if (!state.nextCursor) return;
     var b = $("more");
     b.disabled = true;
@@ -758,10 +875,12 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
       var p = await call("save_summary", { item: rec.url, origin: "page", summary: {
         bottomLine: s.bottomLine, rating: s.rating || null, verdict: s.verdict, flags: s.flags,
         keyIdeas: s.keyIdeas, timeline: s.timeline, title: rec.title, creator: rec.source || null,
+        topics: s.topics, format: s.format || null, level: s.level || null, shelfLife: s.shelfLife || null,
+        people: s.people, resources: s.resources, quotes: s.quotes,
         // Without it the server files the summary under the user's summary_language, whatever it is written in.
         summaryLanguage: s.summaryLanguage || null } }) || {};
       var v = fromLibrary({ item: p.entry && p.entry.item, summarized_at: (p.entry && p.entry.summarized_at) || rec.createdAt,
-        rating: s.rating, bottom_line: s.bottomLine });
+        rating: s.rating, bottom_line: s.bottomLine, format: s.format, topics: s.topics });
       if (!v) throw { code: "tool_error" };
       state.summaries[v.itemId] = s;
       if (state.knownIds) state.knownIds[v.videoId] = true;
@@ -943,15 +1062,17 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     var f = state.filter, q = f.q.toLowerCase();
     if (f.chan && v.source !== f.chan) return false;
     if (f.rating && v.rating !== f.rating) return false;
+    if (f.topic && (v.topics || []).indexOf(f.topic) < 0) return false;
     if (!q) return true;
-    return (v.title + " " + v.source + " " + v.bottomLine).toLowerCase().indexOf(q) >= 0;
+    return (v.title + " " + v.source + " " + v.bottomLine + " " + (v.topics || []).join(" ")).toLowerCase().indexOf(q) >= 0;
   }
 
   function renderLibrary() {
-    var all = allVideos(), list = all.filter(matches), shelf = $("shelf"), note = $("lib-note");
+    var all = allVideos(), shelf = $("shelf"), note = $("lib-note"), tv = state.topicView;
+    var list = (tv ? tv.list.filter(function (v) { return !state.hiddenIds[v.videoId]; }) : all).filter(matches);
     var count = Math.max(all.length, state.total - Object.keys(state.hiddenIds).filter(function (k) { return k.indexOf("q:") !== 0; }).length);
     $("lib-h").textContent = count ? "Library · " + count : "Library";
-    $("tools").hidden = all.length < 4;
+    $("tools").hidden = all.length < 4 && !state.filter.topic;
 
     var chans = {}, sel = $("chan");
     all.forEach(function (v) { if (v.source) chans[v.source] = (chans[v.source] || 0) + 1; });
@@ -961,6 +1082,18 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     })));
     sel.value = names.indexOf(state.filter.chan) >= 0 ? state.filter.chan : "";
     sel.hidden = names.length < 2;
+
+    // Topics seen in the loaded pages, most used first. No counts: the server filters by topic,
+    // and counts from the loaded pages would undercount.
+    var tops = {}, tsel = $("topic");
+    all.forEach(function (v) { (v.topics || []).forEach(function (t) { tops[t] = (tops[t] || 0) + 1; }); });
+    if (state.filter.topic && !tops[state.filter.topic]) tops[state.filter.topic] = 0;
+    var tnames = Object.keys(tops).sort(function (a, b) { return tops[b] - tops[a] || a.localeCompare(b); });
+    tsel.replaceChildren.apply(tsel, [h("option", { value: "", text: "All topics" })].concat(tnames.map(function (n) {
+      return h("option", { value: n, text: n });
+    })));
+    tsel.value = state.filter.topic;
+    tsel.hidden = tnames.length < 2 && !state.filter.topic;   // a chosen topic stays clearable
 
     var rated = all.some(function (v) { return v.rating; }), chips = $("chips");
     chips.hidden = !rated || all.length < 4;
@@ -974,16 +1107,18 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
         tile(v),
         h("span", { class: "vtext" },
           h("span", { class: "vtitle", text: v.title }),
-          h("span", { class: "vmeta", text: [v.source, fmtDate(v.createdAt)].filter(Boolean).join(" · ") }),
+          h("span", { class: "vmeta", text: [v.source, FORMATS[v.format], fmtDate(v.createdAt)].filter(Boolean).join(" · ") }),
           badge(v.rating))));
     }));
-    $("more").hidden = !state.nextCursor;
+    var cursor = tv ? tv.cursor : state.nextCursor;
+    $("more").hidden = !cursor || (tv && tv.loading);
 
     var msg = "";
     if (!state.loaded) msg = "Loading your summaries…";
+    else if (tv && tv.loading && !list.length) msg = "Loading summaries tagged “" + tv.topic + "”…";
     else if (state.conn || !mcp) msg = all.length ? "" : "Your library shows here once Pod TLDR is connected.";
     else if (!all.length) msg = "Nothing here yet. Paste a video link above, then run /run-queue in Claude Code on your computer.";
-    else if (!list.length) msg = "No summaries match" + (state.nextCursor ? " among the ones loaded. Load more, or clear the search or filters." : ". Clear the search or filters.");
+    else if (!list.length) msg = "No summaries match" + (cursor ? " among the ones loaded. Load more, or clear the search or filters." : ". Clear the search or filters.");
     note.textContent = msg;
     note.hidden = !msg;
   }
@@ -1019,12 +1154,21 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
     }
 
     var rating = full ? full.summary.rating : v.rating;
+    var published = v.publishedAt || (full && full.summary.publishedAt) || "";
+    function at(time) {
+      var sec = toSeconds(time);
+      return sec === null ? null : h("a", { href: v.url + "&t=" + sec + "s", target: "_blank", rel: "noopener", text: time });
+    }
     box.replaceChildren.apply(box, [
       h("header", { class: "dhead" }, tile(v, true),
         h("div", null,
           h("h2", { text: v.title }),
           h("div", { class: "dmeta" },
             v.source ? h("span", { text: v.source }) : null,
+            full && FORMATS[full.summary.format] ? h("span", { text: FORMATS[full.summary.format] }) : null,
+            full && LEVELS[full.summary.level] ? h("span", { text: LEVELS[full.summary.level] }) : null,
+            full && full.summary.shelfLife === "time_sensitive" ? h("span", { text: SHELF.time_sensitive }) : null,
+            published ? h("span", { text: "Published " + fmtPublished(published) }) : null,
             v.createdAt ? h("span", { text: "Summarized " + fmtDate(v.createdAt) }) : null,
             h("a", { href: v.url, target: "_blank", rel: "noopener", text: "Watch on YouTube" })))),
       v.unsaved ? h("div", { class: "notice", text: "This summary couldn't be saved to your library. Copy it if you want to keep it." }) : null,
@@ -1037,6 +1181,23 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
       full && full.summary.flags.length ? h("div", { class: "flags", "aria-label": "Heads up" }, full.summary.flags.map(function (f) { return h("p", { class: "flag", text: f }); })) : null,
       full && full.summary.keyIdeas.length ? h("section", { class: "dsec" }, h("h3", { text: "Key ideas" }),
         h("ul", { class: "ideas" }, full.summary.keyIdeas.map(function (r) { return h("li", null, r.idea ? h("strong", { text: r.idea }) : null, r.detail); }))) : null,
+      full && full.summary.topics.length ? h("div", { class: "tags", "aria-label": "Topics" }, full.summary.topics.map(function (t) {
+        return h("button", { class: "tag", type: "button", text: t, title: "Show everything on " + t,
+          onclick: function () { setTopic(t); var lib = $("shelf"); if (lib) lib.scrollIntoView({ behavior: "smooth" }); } });
+      })) : null,
+      full && full.summary.people.length ? h("section", { class: "dsec" }, h("h3", { text: "People" }),
+        h("ul", { class: "refs" }, full.summary.people.map(function (r) {
+          return h("li", null, r.name, r.role ? h("span", { class: "k", text: " · " + ROLES[r.role] }) : null);
+        }))) : null,
+      full && full.summary.resources.length ? h("section", { class: "dsec" }, h("h3", { text: "Mentioned" }),
+        h("ul", { class: "refs" }, full.summary.resources.map(function (r) {
+          return h("li", null, r.time ? at(r.time) : null, r.time ? " " : null, r.name, KINDS[r.kind] ? h("span", { class: "k", text: " · " + KINDS[r.kind] }) : null);
+        }))) : null,
+      full && full.summary.quotes.length ? h("section", { class: "dsec" }, h("h3", { text: "Quotes" }),
+        full.summary.quotes.map(function (r) {
+          return h("blockquote", { class: "quote" }, r.text,
+            r.speaker || r.time ? h("cite", null, r.speaker, r.speaker && r.time ? ", " : null, r.time ? at(r.time) : null) : null);
+        })) : null,
       full && full.summary.timeline.length ? h("details", { class: "dsec chapters", open: wide },
         h("summary", { text: "Chapters (" + full.summary.timeline.length + ")" }),
         h("div", { class: "timeline" }, full.summary.timeline.map(function (r) {
@@ -1185,6 +1346,7 @@ details.chapters > summary { cursor: pointer; font-weight: 600; font-size: 1rem;
   $("more").addEventListener("click", loadMore);
   $("q").addEventListener("input", function () { state.filter.q = $("q").value; renderLibrary(); });
   $("chan").addEventListener("change", function () { state.filter.chan = $("chan").value; renderLibrary(); });
+  $("topic").addEventListener("change", function () { setTopic($("topic").value); });
   function copyRunQueue() {
     var b = $("copy-cmd"), label = b.textContent;
     var done = function (t) { b.textContent = t; toast(t); setTimeout(function () { b.textContent = label; }, 1800); };

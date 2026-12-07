@@ -31,7 +31,7 @@ Tools that take `item` accept the `item_id` from an earlier result or a link.
 
 States: `queued` → `processing` → `done`, or `failed`. A `processing` entry whose lease ran out is handed out again by `claim_next`, so a run that dies frees its job.
 
-The stored summary: `bottomLine`, `rating` (`watch`, `skim`, `skip`), `verdict`, `flags[]`, `keyIdeas[{idea, detail}]`, `timeline[{time, topic}]`, `title`, `creator`, `durationSeconds`, `language` (of the item), `summaryLanguage` (of the summary text). Text over the library page's limits is cut and the cut fields are reported in `truncated`.
+The stored summary: `bottomLine`, `rating` (`watch`, `skim`, `skip`), `verdict`, `flags[]`, `keyIdeas[{idea, detail}]`, `timeline[{time, topic}]`, `title`, `creator`, `durationSeconds`, `language` (of the item), `summaryLanguage` (of the summary text); tags written from the transcript, the same on every platform: `topics[]`, `format`, `level`, `shelfLife`, `people[{name, role}]`, `resources[{name, kind, time}]`, `quotes[{text, speaker, time}]`; and facts the run saw at the source: `creatorId`, `creatorUrl`, `publishedAt`, `transcriptSource`. `list_library` filters on `topic` and `format`. Shared items also carry `creator_id`, `creator_url`, `published_at` and `source_category` when the server's own lookup finds them (for YouTube, oEmbed gives only `creator_url`). Text over the library page's limits is cut and the cut fields are reported in `truncated`.
 
 ## Every summary is your own
 

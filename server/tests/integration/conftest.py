@@ -48,7 +48,11 @@ def fake_youtube(request: httpx.Request) -> httpx.Response:
         )
     return httpx.Response(
         200,
-        json={"title": f"Title of {video_id}", "author_name": f"Channel of {video_id}"},
+        json={
+            "title": f"Title of {video_id}",
+            "author_name": f"Channel of {video_id}",
+            "author_url": "https://www.youtube.com/@channel",
+        },
     )
 
 

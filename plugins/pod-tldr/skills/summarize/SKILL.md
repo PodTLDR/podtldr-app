@@ -19,7 +19,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" "<u
 
 Options: `--lang en,es` to prefer languages (default `en`, then anything available).
 
-The script prints a header (title, channel, video ID, language) and then the
+The script prints a header (title, channel, channel URL and ID, publish date,
+video ID, language, caption type) and then the
 transcript as `[mm:ss|<seconds>s] text` lines (the seconds value is what goes in `?t=` links).
 
 If `uv` is on PATH and `youtube-transcript-api` is not installed, the script
@@ -77,6 +78,10 @@ Guidelines:
   happens* (in order). Don't just repeat the timeline in the key ideas.
 - Be specific: keep the numbers, names, tools, and examples the speaker uses.
 - Skip sponsor reads, intros/outros, and "like and subscribe" segments.
+- Copy `publishedAt`, `creatorId`, `creatorUrl` and `transcriptSource` from
+  the header as `pod-tldr.md` says; leave out any the header gives as unknown.
+- `people`, `resources` and `quotes` are only what the transcript supports.
+  Leave a list empty rather than guess.
 - Auto-captions mishear names and terms; quietly correct the obvious ones.
 - If the user asks for a different length or focus, adapt.
 
@@ -98,9 +103,16 @@ chapter time to `https://youtu.be/<id>?t=<seconds>`:
 ### Key ideas
 1. **<idea>.** <detail>
 
+*Topics: <topics, comma separated>*
+
 ### Chapters
 - [<time>](https://youtu.be/<id>?t=<seconds>) <topic>
+
+### Mentioned
+- [<time>](https://youtu.be/<id>?t=<seconds>) <resource name>
 ```
+
+Leave out the Mentioned section when `resources` is empty.
 
 ## 4. Save it to the library
 

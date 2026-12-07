@@ -36,9 +36,12 @@ from . import __version__
 from .config import Settings
 from .models import (
     DEVICE_TOKEN,
+    FORMATS,
+    HTTPS_URL,
     LANGUAGE,
     LIMITS,
     ORIGIN,
+    PUBLISHED,
     ClaimResult,
     DeleteResult,
     DeviceTokenCreated,
@@ -48,6 +51,7 @@ from .models import (
     EnqueueResult,
     EntryOut,
     FailResult,
+    Format,
     ItemOut,
     LibraryResult,
     LibraryRow,
@@ -142,7 +146,32 @@ def _item_out(row: dict[str, Any]) -> ItemOut:
         creator=row.get("creator"),
         duration_seconds=row.get("duration_seconds"),
         language=row.get("language"),
+        creator_id=row.get("creator_id"),
+        creator_url=_https(row.get("creator_url")),
+        published_at=_published(row.get("published_at")),
+        source_category=row.get("source_category"),
     )
+
+
+def _https(v: Any) -> str | None:
+    # search_library and _entry_out fill gaps from the summary, which its owner
+    # can write straight to the database: check a link before passing it on.
+    return v if isinstance(v, str) and HTTPS_URL.match(v) and len(v) <= 2048 else None
+
+
+def _published(v: Any) -> str | None:
+    if not isinstance(v, str):
+        return None
+    if PUBLISHED.match(v):
+        return v
+    try:  # timestamptz as PostgREST writes it: 2025-03-01T00:00:00+00:00
+        d = datetime.fromisoformat(v)
+    except ValueError:
+        return None
+    if d.tzinfo is None:  # a time with no zone is not a moment
+        return None
+    out = d.isoformat()
+    return out if PUBLISHED.match(out) else None
 
 
 def _lease_expired(row: dict[str, Any]) -> bool:
@@ -170,6 +199,13 @@ def _entry_out(row: dict[str, Any], item: dict[str, Any] | None = None) -> Entry
         ):
             out.duration_seconds = summary["durationSeconds"]
         out.language = out.language or _str(summary.get("language"))
+        out.creator_id = (
+            out.creator_id
+            or (_str(summary.get("creatorId")) or "")[: LIMITS["creatorId"]]
+            or None
+        )
+        out.creator_url = out.creator_url or _https(summary.get("creatorUrl"))
+        out.published_at = out.published_at or _published(summary.get("publishedAt"))
     return EntryOut(
         item=out,
         state=row["state"],
@@ -373,6 +409,10 @@ def create_server(
             duration_seconds=meta.duration_seconds,
             language=meta.language,
             aliases=[{"platform": p, "platform_id": i} for p, i in meta.aliases],
+            creator_id=meta.creator_id,
+            creator_url=meta.creator_url,
+            published_at=meta.published_at,
+            source_category=meta.source_category,
         )
 
     async def existing_item_id(item: str) -> str | None:
@@ -445,6 +485,10 @@ def create_server(
                     "creator": meta.creator,
                     "duration_seconds": meta.duration_seconds,
                     "language": meta.language,
+                    "creator_id": meta.creator_id,
+                    "creator_url": meta.creator_url,
+                    "published_at": meta.published_at,
+                    "source_category": meta.source_category,
                 }
                 source = "platform"
         return ResolveResult(
@@ -625,12 +669,22 @@ def create_server(
             str | None,
             Field(
                 max_length=200,
-                description="Text to find in title, creator, bottom line "
-                "or key ideas. Case does not matter.",
+                description="Text to find in title, creator, bottom line, "
+                "key ideas or topics. Case does not matter.",
             ),
         ] = None,
         rating: Annotated[
             Rating | None, Field(description="Only entries with this rating.")
+        ] = None,
+        topic: Annotated[
+            str | None,
+            Field(
+                max_length=40,
+                description="Only entries tagged with exactly this topic. Case does not matter.",
+            ),
+        ] = None,
+        format: Annotated[
+            Format | None, Field(description="Only entries of this format.")
         ] = None,
         limit: Annotated[int, Field(ge=1, le=50, description="Page size.")] = 20,
         cursor: Annotated[
@@ -647,8 +701,9 @@ def create_server(
         offset = int(cursor) if cursor else 0
         q = one_line(query, 200) if query else None
         try:
+            tag = " ".join(topic.lower().split()) if topic else None
             rows = await store().search_library(
-                _token(), q or None, rating, limit, offset
+                _token(), q or None, rating, limit, offset, tag or None, format
             )
         except StoreError as e:
             raise _store_failure(e) from e
@@ -662,6 +717,12 @@ def create_server(
                 if r.get("rating") in ("watch", "skim", "skip")
                 else None,
                 bottom_line=(r.get("bottom_line") or "")[: LIMITS["bottomLine"]],
+                format=r["format"] if r.get("format") in FORMATS else None,
+                topics=[
+                    t[: LIMITS["topic_tag"]]
+                    for t in (r.get("topics") or [])[: LIMITS["topics"]]
+                    if isinstance(t, str) and t
+                ],
                 summarized_at=r.get("summarized_at"),
             )
             for r in rows

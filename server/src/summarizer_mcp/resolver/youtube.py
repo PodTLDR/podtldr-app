@@ -19,6 +19,9 @@ from .base import (
 VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _PATH_KINDS = ("shorts", "live", "embed", "v", "e")
 OEMBED_URL = "https://www.youtube.com/oembed"
+CHANNEL_URL = re.compile(
+    r"^https://www\.youtube\.com/(?:@[\w.-]{1,100}|channel/UC[\w-]{22}|c/[\w.-]{1,100}|user/[\w.-]{1,100})$"
+)
 
 
 def clean_text(value: object, limit: int) -> str | None:
@@ -27,6 +30,14 @@ def clean_text(value: object, limit: int) -> str | None:
         return None
     text = re.sub(r"[\x00-\x1f\x7f]+", " ", value).strip()[:limit].strip()
     return text or None
+
+
+def channel_url(value: object) -> str | None:
+    """oEmbed's author_url, if it is a plain link to a YouTube channel."""
+    if not isinstance(value, str):
+        return None
+    url = value.strip().replace("http://", "https://", 1)
+    return url if CHANNEL_URL.match(url) else None
 
 
 class YouTubeProvider:
@@ -80,4 +91,5 @@ class YouTubeProvider:
         return ItemMetadata(
             title=clean_text(data.get("title"), 500),
             creator=clean_text(data.get("author_name"), 300),
+            creator_url=channel_url(data.get("author_url")),
         )

@@ -71,6 +71,17 @@ cut, not rejected.
 | `flags` | Up to 8 cautions the video does not say about itself: a title that does not match, repeated or out-of-order parts, dated material, heavy promotion. Often empty. |
 | `keyIdeas` | 4 to 8 objects `{"idea": "...", "detail": "..."}`, most important first. `idea` is a short label (up to 160); `detail` is one or two concrete sentences (up to 700). |
 | `timeline` | 5 to 12 objects `{"time": "9:14", "topic": "..."}` in order, covering the whole video (up to 20 for a video over two hours). `time` is `M:SS` or `H:MM:SS` from the transcript line. |
+| `topics` | 3 to 6 subject tags, lowercase, a few words each (up to 40), such as `llm agents` or `interest rates`. Before a run of several items, call `list_library` once and pick from the topics already there where they fit, so one subject keeps one tag. |
+| `format` | One of `interview`, `conversation`, `lecture`, `tutorial`, `news`, `review`, `commentary`, `debate`, `panel`, `documentary`, `story`, `other` |
+| `level` | `intro`, `intermediate` or `expert`: how much the audience is expected to know already |
+| `shelfLife` | `evergreen`, or `time_sensitive` if it is about news, prices, releases or anything else that dates quickly |
+| `people` | Up to 12 objects `{"name": "...", "role": "guest"}` for people who speak or are discussed at length. `role` is `host`, `guest`, `speaker` or `mentioned`. Only names the transcript makes clear; leave out the channel unless it is a person. |
+| `resources` | Up to 20 objects `{"name": "...", "kind": "book", "time": "12:01"}` for books, papers, tools, products or sites recommended or cited. `name` includes the author if given; `kind` is `book`, `paper`, `tool`, `product`, `website` or `other`; `time` as in `timeline`, or `""`. Often empty. |
+| `quotes` | Up to 3 objects `{"text": "...", "speaker": "...", "time": "9:14"}`: notable lines, word for word from the transcript. Often empty. |
+| `publishedAt` | The header's `Published` value, unchanged (`YYYY-MM-DD` or a full ISO 8601 date and time). Leave out if unknown. |
+| `creatorId` | The header's `Channel ID` (`UC…`). Leave out if unknown. |
+| `creatorUrl` | The header's `Channel URL`. Leave out if unknown. |
+| `transcriptSource` | From the header's `Captions`: `captions_manual` for `manual`, `captions_auto` for `auto`. Leave out for `unknown`. |
 
 Leave out `summaryLanguage`: the server fills it from the user's
 `summary_language` setting. Write the summary text in that language (read it
@@ -79,6 +90,10 @@ with `get_settings`) unless the user asks for another one; then pass
 
 Write plain text in every field: no Markdown and no links. The page builds the
 links from the item and the `time` values.
+
+`topics`, `format`, `level`, `shelfLife`, `people`, `resources` and `quotes`
+come from the transcript, so they mean the same on every platform. `list_library`
+filters on `topic` and `format`.
 
 Pass `origin` as `skill:<skill name>`, for example `skill:run-queue`.
 

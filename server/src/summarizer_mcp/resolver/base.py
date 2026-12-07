@@ -41,6 +41,13 @@ class ItemMetadata:
     creator: str | None = None
     duration_seconds: int | None = None
     language: str | None = None
+    # The creator's id on this platform: a channel id, a show id, or a feed URL.
+    creator_id: str | None = None
+    creator_url: str | None = None
+    # ISO 8601, a date or a date and time.
+    published_at: str | None = None
+    # The platform's own category or genre, as the platform words it.
+    source_category: str | None = None
     # Other (platform, platform_id) pairs that mean the same item.
     aliases: tuple[tuple[str, str], ...] = ()
 

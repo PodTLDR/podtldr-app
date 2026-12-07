@@ -529,6 +529,53 @@ async def test_save_without_queueing_and_paged_search(new_user, vid):
     ] == "Second take."
 
 
+async def test_topics_format_and_source_facts(new_user, vid):
+    user = await new_user("tags")
+    a, b = vid(1), vid(2)
+    await user.call(
+        "save_summary",
+        item=a,
+        summary={
+            **SUMMARY,
+            "topics": ["LLM Agents", "evals"],
+            "format": "interview",
+            "people": [{"name": "Ada", "role": "guest"}],
+            "publishedAt": "2025-03-01",
+            "creatorId": "UCabcdefghijklmnopqrstuv",
+            "transcriptSource": "captions_auto",
+        },
+    )
+    await user.call(
+        "save_summary",
+        item=b,
+        summary={**SUMMARY, "topics": ["evals"], "format": "lecture"},
+    )
+
+    def found(result):
+        return [e["item"]["platform_id"] for e in result["entries"]]
+
+    assert found(await user.call("list_library", topic="evals")) == [b, a]
+    assert found(await user.call("list_library", topic="  llm   AGENTS ")) == [a]
+    assert found(await user.call("list_library", topic="llm")) == []
+    assert found(await user.call("list_library", format="lecture")) == [b]
+    assert found(await user.call("list_library", query="agents")) == [a]
+    # Topics are searched as words, not as the JSON around them.
+    assert found(await user.call("list_library", query='"')) == []
+    assert found(await user.call("list_library", query="agents, evals")) == []
+
+    row = (await user.call("list_library", topic="llm agents"))["entries"][0]
+    assert row["format"] == "interview" and row["topics"] == ["llm agents", "evals"]
+    # The server's own lookup fills the shared item; the run's facts fill the gaps.
+    assert row["item"]["creator_url"] == "https://www.youtube.com/@channel"
+    assert row["item"]["creator_id"] == "UCabcdefghijklmnopqrstuv"
+    assert row["item"]["published_at"] == "2025-03-01"
+
+    got = await user.call("get_summary", item=a)
+    assert got["summary"]["people"] == [{"name": "Ada", "role": "guest"}]
+    assert got["summary"]["transcriptSource"] == "captions_auto"
+    assert got["entry"]["item"]["published_at"] == "2025-03-01"
+
+
 async def test_stored_text_comes_back_as_plain_data(new_user, vid):
     """Hostile text from a platform or written straight into the database is carried as data."""
     user = await new_user("hostile")
@@ -587,6 +634,17 @@ async def test_stored_text_comes_back_as_plain_data(new_user, vid):
         "durationSeconds": None,
         "language": None,
         "summaryLanguage": None,
+        "topics": [],
+        "format": None,
+        "level": None,
+        "shelfLife": None,
+        "people": [],
+        "resources": [],
+        "quotes": [],
+        "creatorId": None,
+        "creatorUrl": None,
+        "publishedAt": None,
+        "transcriptSource": None,
     }
     assert (await user.call("list_library"))["entries"][0]["rating"] is None
 
@@ -607,6 +665,10 @@ async def test_resolve_link(alice, vid):
         "creator": f"Channel of {v}",
         "duration_seconds": None,
         "language": None,
+        "creator_id": None,
+        "creator_url": "https://www.youtube.com/@channel",
+        "published_at": None,
+        "source_category": None,
     }
     assert (
         fresh["supported"],

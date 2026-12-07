@@ -103,6 +103,10 @@ class Store:
         duration_seconds: int | None,
         language: str | None,
         aliases: list[dict[str, str]],
+        creator_id: str | None = None,
+        creator_url: str | None = None,
+        published_at: str | None = None,
+        source_category: str | None = None,
     ) -> dict:
         rows = await self._send(
             "POST",
@@ -118,6 +122,10 @@ class Store:
                 "p_duration_seconds": duration_seconds,
                 "p_language": language,
                 "p_aliases": aliases,
+                "p_creator_id": creator_id,
+                "p_creator_url": creator_url,
+                "p_published_at": published_at,
+                "p_source_category": source_category,
             },
         )
         return rows[0]
@@ -202,7 +210,14 @@ class Store:
         )
 
     async def search_library(
-        self, token: str, query: str | None, rating: str | None, limit: int, offset: int
+        self,
+        token: str,
+        query: str | None,
+        rating: str | None,
+        limit: int,
+        offset: int,
+        topic: str | None = None,
+        fmt: str | None = None,
     ) -> list[dict]:
         return await self._send(
             "POST",
@@ -213,6 +228,8 @@ class Store:
                 "p_rating": rating,
                 "p_limit": limit,
                 "p_offset": offset,
+                "p_topic": topic,
+                "p_format": fmt,
             },
         )
 

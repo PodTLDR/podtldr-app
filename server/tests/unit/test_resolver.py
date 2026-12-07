@@ -182,6 +182,7 @@ async def test_youtube_resolve_reads_oembed():
             json={
                 "title": "  A\ttitle\nwith breaks ",
                 "author_name": "Some Channel",
+                "author_url": "https://www.youtube.com/@SomeChannel",
                 "html": "<iframe>",
             },
         )
@@ -192,6 +193,8 @@ async def test_youtube_resolve_reads_oembed():
     assert "watch%3Fv%3D" + VID in seen["url"]
     assert (meta.title, meta.creator) == ("A title with breaks", "Some Channel")
     assert meta.duration_seconds is None and meta.language is None
+    assert meta.creator_url == "https://www.youtube.com/@SomeChannel"
+    assert meta.creator_id is None and meta.published_at is None
 
 
 async def test_youtube_resolve_caps_and_ignores_wrong_types():
@@ -229,3 +232,28 @@ async def test_youtube_resolve_temporary_failures():
         async with _http(handler) as http:
             with pytest.raises(ResolveError):
                 await YouTubeProvider().resolve(REG.match(VID), http)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (
+            "https://www.youtube.com/@Some.Channel-1",
+            "https://www.youtube.com/@Some.Channel-1",
+        ),
+        ("http://www.youtube.com/@abc", "https://www.youtube.com/@abc"),
+        (
+            "https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv",
+            "https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv",
+        ),
+        ("https://www.youtube.com/user/old", "https://www.youtube.com/user/old"),
+        ("https://evil.example/@abc", None),
+        ("https://www.youtube.com/@abc?x=1", None),
+        ("https://www.youtube.com/watch?v=abc", None),
+        (42, None),
+    ],
+)
+def test_youtube_channel_url(value, expected):
+    from summarizer_mcp.resolver.youtube import channel_url
+
+    assert channel_url(value) == expected

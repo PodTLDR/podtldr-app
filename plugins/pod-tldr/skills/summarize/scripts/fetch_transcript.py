@@ -87,9 +87,38 @@ def fetch_metadata(vid: str) -> dict:
     try:
         with urllib.request.urlopen(url, timeout=10) as r:
             d = json.load(r)
-        return {"title": d.get("title"), "channel": d.get("author_name")}
+        return {
+            "title": d.get("title"),
+            "channel": d.get("author_name"),
+            "channel_url": d.get("author_url"),
+        }
     except Exception:
         return {}
+
+
+def fetch_page_facts(vid: str) -> dict:
+    """Best effort: channel id and publish date from the watch page. {} on any trouble."""
+    req = urllib.request.Request(
+        f"https://www.youtube.com/watch?v={vid}",
+        headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            page = r.read(3_000_000).decode("utf-8", "replace")
+    except Exception:
+        return {}
+    facts = {}
+    m = re.search(
+        r'<meta itemprop="channelId" content="(UC[\w-]{22})"', page
+    ) or re.search(r'"channelId":"(UC[\w-]{22})"', page)
+    if m:
+        facts["channel_id"] = m.group(1)
+    m = re.search(
+        r'<meta itemprop="datePublished" content="(\d{4}-\d{2}-\d{2}[^"]{0,25})"', page
+    ) or re.search(r'"publishDate":"(\d{4}-\d{2}-\d{2}[^"]{0,25})"', page)
+    if m:
+        facts["published"] = m.group(1)
+    return facts
 
 
 def rerun_with_uv_if_needed() -> None:
@@ -130,7 +159,9 @@ def via_transcript_api(vid: str, langs: list[str]):
         (s["start"], s["text"]) if isinstance(s, dict) else (s.start, s.text)
         for s in data
     ]
-    return segs, t.language_code
+    generated = getattr(t, "is_generated", None)
+    captions = "unknown" if generated is None else ("auto" if generated else "manual")
+    return segs, t.language_code, captions
 
 
 def via_ytdlp(vid: str, langs: list[str]):
@@ -177,7 +208,7 @@ def via_ytdlp(vid: str, langs: list[str]):
             text = "".join(x.get("utf8", "") for x in e.get("segs", []) or []).strip()
             if text:
                 segs.append((e.get("tStartMs", 0) / 1000, text))
-        return segs, f.split(".")[-2]
+        return segs, f.split(".")[-2], "unknown"
 
 
 def merge(segs, window=20.0):
@@ -252,18 +283,23 @@ def main():
             "or the video is private/age-restricted).\n" + "\n".join(errors)
         )
 
-    segs, lang = result
+    segs, lang, captions = result
     lines = merge(segs)
     meta = fetch_metadata(vid)
+    facts = fetch_page_facts(vid)
     duration = ts(segs[-1][0]) if segs else "?"
 
     header = [
         f"Title: {meta.get('title') or '(unknown)'}",
         f"Channel: {meta.get('channel') or '(unknown)'}",
+        f"Channel URL: {meta.get('channel_url') or '(unknown)'}",
+        f"Channel ID: {facts.get('channel_id') or '(unknown)'}",
+        f"Published: {facts.get('published') or '(unknown)'}",
         f"Video ID: {vid}",
         f"URL: https://youtu.be/{vid}",
         f"Approx. duration: {duration}",
         f"Transcript language: {lang}",
+        f"Captions: {captions}",
         "",
     ]
     body = [f"[{ts(t)}|{int(t)}s] {text}" for t, text in lines]
