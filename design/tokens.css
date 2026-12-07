@@ -1,0 +1,61 @@
+/* Pod TLDR design tokens: the source of truth for every Pod TLDR surface.
+   Copy the tokens a surface uses into its own stylesheet (the library page and the
+   server's consent pages can't import this file); tests/design/test_tokens.py checks
+   that every copy keeps these exact values. See design/README.md. */
+
+:root {
+  /* Surfaces */
+  --bg: #f6f5f0;          /* warm paper: the page ground */
+  --surface: #fffefa;     /* cards, inputs, the add bar */
+  --sunken: #eceae3;      /* thumbnails' ground, pressed segments, count badges */
+  --hero: #e1ebe4;        /* the top of the summary hero's gradient */
+  --line: #e3e1d8;        /* borders and dividers */
+
+  /* Text */
+  --ink: #1b1f1c;
+  --muted: #5e655f;
+
+  /* Forest accent */
+  --accent: #2a6f51;      /* primary buttons, active marks */
+  --accent-ink: #ffffff;  /* text on --accent */
+  --accent-text: #21573f; /* links and accent text on --bg or --surface */
+  --accent-soft: #e3f1e9; /* "Worth watching" pill, code */
+
+  /* States */
+  --warn-bg: #f6ead2;
+  --warn-ink: #6b4a0e;
+  --err: #b42318;
+  --err-soft: #fbe7e4;
+
+  /* Ratings */
+  --skim: #7a5310;
+  --skim-soft: #f6ead2;
+  --skip: #5e655f;
+  --skip-soft: #eceae3;
+
+  /* Type */
+  --font-body: Geist, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111412; --surface: #181c19; --sunken: #262b27; --hero: #17251d; --line: #272c28;
+    --ink: #e8ebe6; --muted: #9da59f;
+    --accent: #5cc493; --accent-ink: #08180f; --accent-text: #7fd6ab; --accent-soft: #173025;
+    --warn-bg: #33290f; --warn-ink: #e9c37a; --err: #ff8a7d; --err-soft: #3a1a17;
+    --skim: #e9c37a; --skim-soft: #33290f; --skip: #9da59f; --skip-soft: #262b27;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #111412; --surface: #181c19; --sunken: #262b27; --hero: #17251d; --line: #272c28;
+  --ink: #e8ebe6; --muted: #9da59f;
+  --accent: #5cc493; --accent-ink: #08180f; --accent-text: #7fd6ab; --accent-soft: #173025;
+  --warn-bg: #33290f; --warn-ink: #e9c37a; --err: #ff8a7d; --err-soft: #3a1a17;
+  --skim: #e9c37a; --skim-soft: #33290f; --skip: #9da59f; --skip-soft: #262b27;
+  color-scheme: dark;
+}
