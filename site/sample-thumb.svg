@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" width="320" height="180">
+  <!-- Original illustration for the homepage's sample summary: a two-host finance podcast. Not a real show. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14352a"/>
+      <stop offset="0.55" stop-color="#1d2a3d"/>
+      <stop offset="1" stop-color="#2b1f33"/>
+    </linearGradient>
+    <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5cc493" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#5cc493" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.35" r="0.6">
+      <stop offset="0" stop-color="#e9c37a" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#e9c37a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="320" height="180" fill="url(#bg)"/>
+  <rect width="320" height="180" fill="url(#glow)"/>
+
+  <!-- chart grid -->
+  <g stroke="#ffffff" stroke-opacity="0.08" stroke-width="1">
+    <path d="M0 40H320M0 70H320M0 100H320M0 130H320"/>
+    <path d="M64 0V180M128 0V180M192 0V180M256 0V180"/>
+  </g>
+
+  <!-- rates line: climbs, then eases off -->
+  <path d="M0 122 L34 116 L62 104 L92 108 L120 86 L150 70 L178 58 L206 50 L232 56 L260 72 L290 80 L320 76 V180 H0Z" fill="url(#fill)"/>
+  <path d="M0 122 L34 116 L62 104 L92 108 L120 86 L150 70 L178 58 L206 50 L232 56 L260 72 L290 80 L320 76" fill="none" stroke="#7fd6ab" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="206" cy="50" r="6" fill="#e9c37a" stroke="#14352a" stroke-width="2"/>
+
+  <!-- percent badge -->
+  <g transform="translate(26 22)">
+    <rect width="58" height="40" rx="9" fill="#e9c37a"/>
+    <circle cx="18" cy="13" r="5.5" fill="none" stroke="#2b1f33" stroke-width="4"/>
+    <circle cx="40" cy="27" r="5.5" fill="none" stroke="#2b1f33" stroke-width="4"/>
+    <path d="M42 9 L16 31" stroke="#2b1f33" stroke-width="4" stroke-linecap="round"/>
+  </g>
+
+  <!-- two hosts with mics -->
+  <g fill="#0d1512">
+    <circle cx="96" cy="136" r="17"/>
+    <path d="M58 180 C60 158 76 152 96 152 C116 152 132 158 134 180Z"/>
+    <circle cx="226" cy="132" r="18"/>
+    <path d="M186 180 C188 156 205 149 226 149 C247 149 264 156 266 180Z"/>
+  </g>
+  <g>
+    <rect x="124" y="140" width="12" height="22" rx="6" fill="#9da59f"/>
+    <path d="M130 162 V180" stroke="#9da59f" stroke-width="3"/>
+    <rect x="186" y="136" width="12" height="22" rx="6" fill="#9da59f"/>
+    <path d="M192 158 V180" stroke="#9da59f" stroke-width="3"/>
+  </g>
+</svg>
