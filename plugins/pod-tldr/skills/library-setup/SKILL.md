@@ -63,7 +63,7 @@ If `get_settings` returned a `page_url`, the user already has a library page.
 Ask what to do with it, offering these options in this order:
 
 1. **Update existing library page in place (Recommended)**: republish the
-   plugin's latest page to the same link, so bookmarks and shares keep
+   plugin's latest page to the same link, so bookmarks and links already sent keep
    working.
 2. **Keep existing as is**: leave the page unchanged. Skip to step 4.
 3. **Publish a new one**: a new page with a new link, saved in step 3. The
