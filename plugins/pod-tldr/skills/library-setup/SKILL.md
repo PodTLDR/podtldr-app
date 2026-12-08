@@ -249,7 +249,56 @@ watcher's state, and prints the `token_id` it used. Call
 `revoke_device_token` with that id. If it printed none, call
 `list_device_tokens` and revoke the live token named for this computer.
 
-## 5. Reply
+## 5. Speech-to-text for podcasts
+
+Skip this step when 4a found that this session is not on the user's computer.
+
+A podcast episode whose feed has no transcript is transcribed on this computer,
+with the user's own speech-to-text key or with Whisper running locally. Find
+out which is set up. Run
+`python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" --check`
+(its `stt:` line, if any) and list the key names in the keys file, never
+their values:
+`grep -oE '^(GROQ_API_KEY|DASHSCOPE_API_KEY)=' ~/.config/pod-tldr/keys.env`
+(no output, or no such file, means no key).
+
+- A key is there, or the check printed `stt: groq`, `stt: dashscope` or
+  plain `stt: local`: it is set up. Go to step 6.
+- The check printed `stt: local (model not downloaded)`: the user chose
+  local before, but the speech model is not here yet. Do "Prepare local"
+  below.
+- Otherwise ask: "Podcast episodes without a transcript need speech-to-text.
+  Use a speech-to-text key (fast, in the cloud; Groq for English, DashScope
+  for Chinese) or Whisper on this computer (free and private, but slower:
+  about 10 minutes for a 1-hour episode on a laptop CPU, and a one-time
+  download of about 0.5 GB, or 1.6 GB with an NVIDIA GPU)?"
+  - Key: say the user adds `GROQ_API_KEY=…` (or `DASHSCOPE_API_KEY=…`) to
+    `~/.config/pod-tldr/keys.env` themselves and runs `chmod 600` on it, as
+    the plugin README's podcast section says. Never ask them to paste a key
+    into the chat.
+  - Local: add the setting, then do "Prepare local":
+    `mkdir -p ~/.config/pod-tldr && printf 'POD_TLDR_STT=local\n' >> ~/.config/pod-tldr/keys.env && chmod 600 ~/.config/pod-tldr/keys.env`.
+  - Neither: go on. Such episodes then fail with a message saying what to set
+    up, and `/library-setup` can be run again later.
+
+Local stays a choice the user makes here; never add `POD_TLDR_STT=local`
+without asking.
+
+**Prepare local.** Say that it now installs faster-whisper and downloads the
+speech model (the size above) and may take a few minutes. Run, with the Bash
+tool's longest timeout (600000 ms):
+`python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" --prepare-local`.
+
+- `0`: report its "ready" line (the model and the CPU or GPU) in one line.
+- `5`: the download is not finished; run the same command again, up to 3 runs
+  in all. If it is still not done, say that the download continues the next
+  time `/library-setup` runs, and that until then queue runs fail podcast
+  episodes that need speech-to-text.
+- `4`: faster-whisper could not be installed. Say the user installs `uv`
+  (https://docs.astral.sh/uv/) and runs `/library-setup` again.
+- Anything else: report its message in one line.
+
+## 6. Reply
 
 Give the page link and say:
 
@@ -262,16 +311,9 @@ Give the page link and say:
   of being saved.
 - Podcasts work too: paste a feed URL to pick an episode, or an episode's
   audio link. An episode whose feed has no transcript is transcribed on this
-  computer with the user's own speech-to-text key (Groq for English, Alibaba
-  DashScope for Chinese), read from `~/.config/pod-tldr/keys.env`; the
-  plugin README says how to set it up. Without a key those episodes fail with
-  a message saying so. Or, with no key at all, the line `POD_TLDR_STT=local`
-  in that file runs Whisper on this computer instead: free, but it needs
-  `uv`, downloads a speech model once (about 0.5 GB, or 1.6 GB with an
-  NVIDIA GPU) and is slower (about 10 minutes for a 1-hour episode on a
-  laptop CPU). Offer the command, and never ask the user to paste a key into
-  the chat:
-  `mkdir -p ~/.config/pod-tldr && printf 'POD_TLDR_STT=local\n' >> ~/.config/pod-tldr/keys.env && chmod 600 ~/.config/pod-tldr/keys.env`.
+  computer with what step 5 set up: the user's own speech-to-text key, or
+  Whisper on this computer (slower). Say which in one line, or that
+  neither is set up yet, so those episodes fail until one is.
 - With the page open beside a Claude Code session (for example in the Claude
   desktop app), the queue's Summarize now button asks that session to run
   the queue right away, after claude.ai asks to confirm.

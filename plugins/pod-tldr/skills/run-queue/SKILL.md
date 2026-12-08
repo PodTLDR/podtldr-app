@@ -32,10 +32,14 @@ allowed that one command and no other shell command.
    > `/run-queue`, or turn on the queue watcher with `/library-setup` so it
    > runs by itself.
 
-   If the check's output has the line `stt: local`, podcasts are transcribed
-   on this computer, which is slow: in step 3, claim with
+   If the check's output has a line starting `stt: local`, podcasts are
+   transcribed on this computer, which is slow: in step 3, claim with
    `lease_seconds: 3600`, and end the loop after the first podcast episode
-   (done or failed).
+   (done or failed). If that line is `stt: local (model not downloaded)`,
+   the speech model is not on this computer yet: add `--no-model-download`
+   to every podcast command in step 3.4, so this run does not start a large
+   download, and at the end tell the user to run `/library-setup` to
+   download it.
 
 1. Read `${CLAUDE_PLUGIN_ROOT}/reference/pod-tldr.md` and find the Pod TLDR
    tools as it describes. This skill needs `get_settings`, `claim_next`,
@@ -64,7 +68,7 @@ allowed that one command and no other shell command.
       commands with the Bash tool's longest timeout (600000 ms). Exit code 5
       means local speech-to-text is not finished yet (each run stops after
       8 minutes and keeps its progress): run the same command again, as it
-      is, up to 6 runs in all. If it is still not done, call `fail_job` with
+      is, up to 5 runs in all. If it is still not done, call `fail_job` with
       `error: "Local speech-to-text is still running; queue it again to
       carry on."`.
       A long transcript is saved under `~/.cache/pod-tldr/transcripts/`;
@@ -76,7 +80,9 @@ allowed that one command and no other shell command.
       DASHSCOPE_API_KEY for Chinese), or POD_TLDR_STT=local, to
       ~/.config/pod-tldr/keys.env."`. If its message says faster-whisper
       is missing, use `error: "Local speech-to-text needs uv: install it
-      from https://docs.astral.sh/uv/."`.
+      from https://docs.astral.sh/uv/."`. If it says the speech model is not
+      downloaded, use `error: "Local speech-to-text's model isn't downloaded
+      yet: run /library-setup, then queue this again."`.
       Go on to the next one.
    6. Write the summary as `pod-tldr.md` describes, following the `summarize`
       skill's guidelines (step 2 of `${CLAUDE_PLUGIN_ROOT}/skills/summarize/SKILL.md`).

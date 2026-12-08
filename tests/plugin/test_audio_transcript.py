@@ -695,6 +695,18 @@ class FakeAudio:
         return FakeAudio(self.seconds, self.start + (sl.start or 0))
 
 
+def model_folder(name):
+    """A downloaded model in the test's Hugging Face cache (HOME is the test's folder)."""
+    d = Path(os.environ["HOME"]) / "models" / name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "model.bin").touch()
+    return str(d)
+
+
+def model_path(calls, i=0):
+    return calls["models"][i][0].split(os.sep + "models" + os.sep)[-1]
+
+
 def fake_engine(monkeypatch, segments, seconds=120.0, on_segment=None, fail_on=None):
     """Install a fake faster_whisper whose model 'hears' segments [(start, end, text)] of the episode."""
     calls = {"models": [], "transcribe": [], "downloads": []}
@@ -724,7 +736,7 @@ def fake_engine(monkeypatch, segments, seconds=120.0, on_segment=None, fail_on=N
 
     def download_model(name, local_files_only=False):
         calls["downloads"].append((name, local_files_only))
-        return f"/models/{name}"
+        return model_folder(name)
 
     engine = types.SimpleNamespace(
         WhisperModel=Model,
@@ -766,7 +778,8 @@ def test_local_speech_to_text_gives_timed_segments(net, capsys, monkeypatch, tmp
     assert lines[0] == "[00:00|0s] Sentence 0. Sentence 1. Sentence 2."
     assert lines[-1].startswith("[01:30|90s] Sentence 9.")
     # CPU defaults: the small model, int8; the feed's language is passed on.
-    assert calls["models"] == [("/models/small", "cpu", "int8")]
+    assert [m[1:] for m in calls["models"]] == [("cpu", "int8")]
+    assert model_path(calls) == "small"
     ((_, kw),) = calls["transcribe"]
     assert kw["language"] == "en" and kw["vad_filter"] is True
     assert downloads == ["https://cdn.example.com/ep1.mp3"]
@@ -798,12 +811,14 @@ def test_local_model_and_device_can_be_chosen(net, capsys, monkeypatch, tmp_path
     monkeypatch.setattr(fat, "_cuda_ready", lambda: True)
     code, out, _ = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
     assert code in (0, None)
-    assert calls["models"] == [("/models/large-v3-turbo", "cuda", "float16")]
+    assert [m[1:] for m in calls["models"]] == [("cuda", "float16")]
+    assert model_path(calls) == "large-v3-turbo"
     assert "Transcript from: faster-whisper large-v3-turbo (local, CUDA)" in out
     monkeypatch.setenv("POD_TLDR_LOCAL_MODEL", "base")
     monkeypatch.setenv("POD_TLDR_LOCAL_DEVICE", "cpu")
     code, out, _ = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
-    assert calls["models"][-1] == ("/models/base", "cpu", "int8")
+    assert calls["models"][-1][1:] == ("cpu", "int8")
+    assert model_path(calls, -1) == "base"
 
 
 def test_a_gpu_that_fails_falls_back_to_the_cpu(net, capsys, monkeypatch):
@@ -896,13 +911,14 @@ def test_the_model_download_child_gives_the_path_or_the_reason(
     not_cached(monkeypatch)
     net(audio_routes()[1])
     argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
-    script = "import sys; print('fetching…'); print('/hf/' + sys.argv[1])"
+    folder = model_folder("downloaded")
+    script = f"print('fetching…'); print({folder!r})"
     monkeypatch.setattr(
         fat, "_download_cmd", lambda name: [sys.executable, "-c", script, name]
     )
     code, _, err = run(argv, capsys)
     assert code in (0, None), err
-    assert calls["models"][0][0] == "/hf/small"
+    assert calls["models"][0][0] == folder
 
     script = "import sys; sys.exit('OSError: no space left on device')"
     monkeypatch.setattr(
@@ -1052,7 +1068,7 @@ def test_missing_faster_whisper_reruns_under_uv(net, capsys, monkeypatch):
     assert seen["env"][fat.UV_RERUN_ENV] == "1"
     # The child gets what is left of this round, not a fresh budget.
     left = float(seen["env"][fat.DEADLINE_ENV]) - time.time()
-    assert fat.LOCAL_BUDGET - 30 < left <= fat.LOCAL_BUDGET
+    assert fat.LOCAL_BUDGET - 30 < left <= fat.LOCAL_BUDGET + 1
 
 
 def test_a_failed_uv_install_is_a_clear_failure(net, capsys, monkeypatch):
@@ -1081,12 +1097,176 @@ def test_no_key_message_mentions_local(net, capsys):
     assert code == 4 and "POD_TLDR_STT=local" in err
 
 
-def test_check_reports_local(monkeypatch, capsys):
-    monkeypatch.setenv("POD_TLDR_STT", "local")
+def check_output(capsys):
     with pytest.raises(SystemExit) as e:
         ft.check()
     assert e.value.code == 0
-    assert "stt: local" in capsys.readouterr().out
+    return capsys.readouterr().out
+
+
+def prepare(capsys):
+    return run(["--prepare-local"], capsys)
+
+
+def test_check_reports_local_and_whether_the_model_is_there(monkeypatch, capsys):
+    monkeypatch.setenv("POD_TLDR_STT", "local")
+    assert "stt: local (model not downloaded)" in check_output(capsys)
+    fake_engine(monkeypatch, SPOKEN)
+    code, out, err = prepare(capsys)
+    assert code in (0, None), err
+    assert "Local speech-to-text is ready: small on the CPU." in out
+    assert re.search(r"^stt: local$", check_output(capsys), re.M)
+    # Another model chosen since: that one is not downloaded.
+    monkeypatch.setenv("POD_TLDR_LOCAL_MODEL", "medium")
+    assert "stt: local (model not downloaded)" in check_output(capsys)
+
+
+def test_prepare_local_downloads_the_model(monkeypatch, capsys):
+    calls = fake_engine(monkeypatch, SPOKEN)
+    not_cached(monkeypatch)
+    folder = model_folder("fetched")
+    monkeypatch.setattr(
+        fat, "_download_cmd", lambda name: [sys.executable, "-c", f"print({folder!r})"]
+    )
+    code, out, err = prepare(capsys)
+    assert code in (0, None), err
+    assert "Downloading the small speech model (about 0.5 GB)" in err
+    assert f"Model: {folder}" in out
+    assert calls["models"] == [
+        (folder, "cpu", "int8")
+    ]  # it was loaded once to check it
+
+
+def test_prepare_local_that_runs_out_of_time_says_to_run_it_again(monkeypatch, capsys):
+    fake_engine(monkeypatch, SPOKEN)
+    not_cached(monkeypatch)
+    monkeypatch.setattr(
+        fat, "_download_cmd", lambda name: [sys.executable, "-c", SLOW_DOWNLOAD]
+    )
+    monkeypatch.setattr(fat, "PREPARE_BUDGET", 1)
+    code, _, err = prepare(capsys)
+    assert code == 5 and "still downloading" in err
+
+
+def test_prepare_local_falls_back_to_the_cpu_and_remembers(monkeypatch, capsys):
+    calls = fake_engine(monkeypatch, SPOKEN)
+    Model = sys.modules["faster_whisper"].WhisperModel
+
+    class GpuFails(Model):
+        def __init__(self, path, device, **k):
+            if device == "cuda":
+                raise RuntimeError("CUDA failed with error out of memory")
+            super().__init__(path, device, **k)
+
+    sys.modules["faster_whisper"].WhisperModel = GpuFails
+    monkeypatch.setattr(fat, "_cuda_ready", lambda: True)
+    code, out, err = prepare(capsys)
+    assert code in (0, None), err
+    assert "the GPU failed" in err
+    assert "ready: small on the CPU" in out
+    assert model_path(calls) == "small"
+    # Later runs go straight to the CPU instead of trying the GPU again.
+    assert fat.local_device() == "cpu"
+
+
+def test_prepare_local_without_faster_whisper_or_uv(monkeypatch, capsys):
+    no_engine(monkeypatch)
+    monkeypatch.setattr(fat, "find_uv", lambda: None)
+    code, _, err = prepare(capsys)
+    assert code == 4 and "needs the faster-whisper package" in err
+
+
+def test_prepare_local_reruns_under_uv(monkeypatch, capsys):
+    no_engine(monkeypatch)
+    monkeypatch.setattr(fat, "find_uv", lambda: "/opt/uv")
+    seen = {}
+    monkeypatch.setattr(
+        fat.subprocess, "call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0
+    )
+    code, _, _ = prepare(capsys)
+    assert code == 0
+    assert seen["cmd"][5:] == ["--prepare-local"]
+    left = float(seen["env"][fat.DEADLINE_ENV]) - time.time()
+    assert fat.PREPARE_BUDGET - 30 < left <= fat.PREPARE_BUDGET + 1
+
+
+def test_queue_runs_do_not_download_the_model(net, capsys, monkeypatch, tmp_path):
+    calls = fake_engine(monkeypatch, SPOKEN)
+    not_cached(monkeypatch)
+    monkeypatch.setattr(
+        fat, "_download_cmd", lambda name: pytest.fail("must not download")
+    )
+    net(audio_routes()[1])
+    code, _, err = run(
+        [FEED_URL + "#guid=ep-1", "--stt", "local", "--no-model-download"], capsys
+    )
+    assert code == 4
+    assert "small speech model for local speech-to-text is not downloaded yet" in err
+    assert "/library-setup" in err
+    assert calls["transcribe"] == []
+    assert not [f for f in stt_files(tmp_path) if f != "gpu-failed"]
+
+
+def test_a_cut_off_model_download_is_downloaded_again(net, capsys, monkeypatch):
+    calls = fake_engine(monkeypatch, SPOKEN)
+    partial = Path(model_folder("partial"))
+    (partial / "model.bin").unlink()  # config and tokenizer, but no model.bin yet
+    sys.modules["faster_whisper"].download_model = lambda name, local_files_only=False: (
+        str(partial)
+    )
+    folder = model_folder("complete")
+    monkeypatch.setattr(
+        fat, "_download_cmd", lambda name: [sys.executable, "-c", f"print({folder!r})"]
+    )
+    net(audio_routes()[1])
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code in (0, None), err
+    assert calls["models"][0][0] == folder
+
+
+def test_a_folder_named_like_the_model_is_not_taken_for_it(
+    net, capsys, monkeypatch, tmp_path
+):
+    calls = fake_engine(monkeypatch, SPOKEN)
+    (tmp_path / "work" / "small").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path / "work")
+    net(audio_routes()[1])
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code in (0, None), err
+    assert model_path(calls) == "small" and os.path.isabs(calls["models"][0][0])
+
+
+def test_another_faster_whisper_version_reruns_under_uv(net, capsys, monkeypatch):
+    fake_engine(monkeypatch, SPOKEN)
+    sys.modules["faster_whisper"].__version__ = "1.0.3"
+    monkeypatch.setattr(fat, "find_uv", lambda: "/opt/uv")
+    seen = {}
+    monkeypatch.setattr(
+        fat.subprocess, "call", lambda cmd, env: seen.update(cmd=cmd) or 0
+    )
+    net(audio_routes()[1])
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code == 0 and seen["cmd"][1:4] == ["run", "--quiet", "--script"]
+    assert "another version" in err
+    # Without uv it says so and goes on with what is there.
+    monkeypatch.setattr(fat, "find_uv", lambda: None)
+    code, out, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code in (0, None) and "not the tested version" in err
+
+
+def test_fetch_transcript_passes_prepare_local_and_no_model_download_on(monkeypatch):
+    seen = []
+    monkeypatch.setattr(fat, "main", lambda argv: seen.append(argv))
+    monkeypatch.setattr(sys, "argv", ["fetch_transcript.py", "--prepare-local"])
+    ft.main()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["fetch_transcript.py", FEED_URL + "#guid=ep-1", "--no-model-download"],
+    )
+    ft.main()
+    assert seen[0] == ["--prepare-local"]
+    assert seen[1][-1] == "--no-model-download"
 
 
 def test_fetch_transcript_passes_stt_local_on(monkeypatch):
