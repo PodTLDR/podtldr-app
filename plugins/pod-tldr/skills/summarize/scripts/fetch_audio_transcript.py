@@ -263,11 +263,15 @@ def http_request(
     except urllib.error.HTTPError as e:
         return e.code, e.headers, e.read(65536)
     except (urllib.error.URLError, OSError) as e:
+        if deadline is not None:
+            remaining(deadline)  # a wait cut short by the deadline is "out of time"
         reason = getattr(e, "reason", e)
         raise Failed(
             f"could not reach {urllib.parse.urlsplit(url).hostname}: {reason}"
         ) from None
     with resp:
+        if to_file is not None and hasattr(to_file, "start"):
+            to_file.start(resp.status, resp.headers)
         length = resp.headers.get("Content-Length")
         if length and length.isdigit() and int(length) > max_bytes:
             raise Failed(f"{url[:120]} is too large ({int(length) // 1048576} MB)")
@@ -1246,7 +1250,7 @@ def transcribe_local(
     progress = os.path.join(work, f"{key}-{model_key}.jsonl")
 
     def clean_up(*paths):
-        for p in paths or (audio_path, progress):
+        for p in paths or (audio_path, audio_path + ".part", progress):
             try:
                 os.remove(p)
             except OSError:
@@ -1360,23 +1364,71 @@ def prepare_local():
         return
 
 
+class _AudioPart:
+    """The audio's .part file. A 206 answer to a Range request is added to what is
+    there; any other answer starts the file again."""
+
+    def __init__(self, path, have):
+        self.path, self.have, self.fh = path, have, None
+
+    def start(self, status, headers):
+        if status == 206 and self.have:
+            got = re.match(r"bytes (\d+)-", headers.get("Content-Range") or "")
+            if not got or int(got.group(1)) != self.have:
+                raise Failed("the audio host answered the resumed download wrongly")
+            self.fh = open(self.path, "ab")
+        else:
+            self.have = 0
+            self.fh = open(self.path, "wb")
+
+    def write(self, chunk):
+        if self.fh is None:  # an answer without start(): a fresh download
+            self.start(200, {})
+        self.fh.write(chunk)
+
+    def close(self):
+        if self.fh is not None:
+            self.fh.close()
+
+
 def _download_audio(audio_url, audio_path, deadline):
-    print("Downloading the audio…", file=sys.stderr)
+    """Download the audio. A download cut off by the deadline keeps its .part file,
+    and the next round asks for the rest, so a slow link gets there in rounds."""
     part = audio_path + ".part"
+    have = os.path.getsize(part) if os.path.exists(part) else 0
+    if have:
+        print(
+            f"Carrying on with the audio download from {have / 1048576:.0f} MB…",
+            file=sys.stderr,
+        )
+    else:
+        print("Downloading the audio…", file=sys.stderr)
+    out = _AudioPart(part, have)
+    keep = False
     try:
-        with open(part, "wb") as fh:
+        try:
             status, _, _ = http_request(
                 audio_url,
+                headers={"Range": f"bytes={have}-"} if have else None,
                 timeout=120,
-                max_bytes=AUDIO_MAX,
-                to_file=fh,
+                max_bytes=AUDIO_MAX - have,
+                to_file=out,
                 deadline=deadline,
             )
-        if status != 200:
+        finally:
+            out.close()
+        if status == 416 and have:
+            # The host will not resume this one: start again from the beginning.
+            os.remove(part)
+            return _download_audio(audio_url, audio_path, deadline)
+        if status not in (200, 206):
             raise Failed(f"the audio file answered HTTP {status}")
         os.replace(part, audio_path)
+    except Failed as e:
+        keep = str(e) == TOO_LONG
+        raise
     finally:
-        if os.path.exists(part):
+        if not keep and os.path.exists(part):
             os.remove(part)
 
 

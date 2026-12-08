@@ -72,11 +72,16 @@ class FakeNet:
         route = self.routes.get(url.split("?")[0])
         if route is None:
             return 404, {}, b""
-        status, body = route(url, data, headers or {}) if callable(route) else route
+        answer = route(url, data, headers or {}) if callable(route) else route
+        status, body = answer[:2]
+        resp_headers = answer[2] if len(answer) > 2 else {}
         if to_file is not None:
-            to_file.write(body)
-            return status, {}, b""
-        return status, {}, body
+            if status < 300 and hasattr(to_file, "start"):
+                to_file.start(status, resp_headers)
+            if status < 300:
+                to_file.write(body)
+            return status, resp_headers, b""
+        return status, resp_headers, body
 
 
 @pytest.fixture
@@ -867,6 +872,78 @@ def test_local_runs_in_rounds_and_carries_on(net, capsys, monkeypatch, tmp_path)
         for f in os.listdir(tmp_path / ".cache" / "pod-tldr" / "stt")
         if not f.endswith(".jsonl")
     ]
+
+
+AUDIO = bytes(range(256)) * 4  # 1024 bytes, each position recognisable
+
+
+def slow_audio_host(monkeypatch, on_resume):
+    """The first audio request runs out of time after 600 bytes; on_resume(headers, out)
+    answers the next ones. Returns the Range headers seen and the audio Whisper read."""
+    seen = {"ranges": [], "heard": []}
+    feed = FakeNet({FEED_URL: (200, feed_xml())})
+
+    def http(url, headers=None, to_file=None, deadline=None, **kw):
+        if not url.endswith(".mp3"):
+            return feed(url, headers=headers, to_file=to_file, deadline=deadline, **kw)
+        seen["ranges"].append((headers or {}).get("Range"))
+        if len(seen["ranges"]) == 1:
+            to_file.start(200, {})
+            to_file.write(AUDIO[:600])
+            raise fat.Failed(fat.TOO_LONG)
+        return on_resume(headers or {}, to_file)
+
+    monkeypatch.setattr(fat, "http_request", http)
+    engine = sys.modules["faster_whisper"]
+    decode = engine.decode_audio
+
+    def decode_audio(path, sampling_rate):
+        seen["heard"].append(Path(path).read_bytes())
+        return decode(path, sampling_rate)
+
+    engine.decode_audio = decode_audio
+    return seen
+
+
+def test_a_slow_audio_download_carries_on_where_it_stopped(capsys, monkeypatch):
+    fake_engine(monkeypatch, SPOKEN)
+
+    def resume(headers, out):
+        start = int(headers["Range"].split("=")[1].rstrip("-"))
+        out.start(206, {"Content-Range": f"bytes {start}-1023/1024"})
+        out.write(AUDIO[start:])
+        return 206, {}, b""
+
+    seen = slow_audio_host(monkeypatch, resume)
+    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    code, _, err = run(argv, capsys)
+    assert code == 5 and "ran out of time" in err
+    code, out, err = run(argv, capsys)
+    assert code in (0, None), err
+    assert "Carrying on with the audio download" in err
+    assert seen["ranges"] == [None, "bytes=600-"]
+    assert seen["heard"] == [AUDIO]
+
+
+@pytest.mark.parametrize("answer", [200, 416])
+def test_a_host_that_does_not_resume_starts_the_audio_again(
+    capsys, monkeypatch, answer
+):
+    fake_engine(monkeypatch, SPOKEN)
+
+    def resume(headers, out):
+        if answer == 416 and headers.get("Range"):
+            return 416, {}, b""
+        out.start(200, {})
+        out.write(AUDIO)
+        return 200, {}, b""
+
+    seen = slow_audio_host(monkeypatch, resume)
+    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    assert run(argv, capsys)[0] == 5
+    code, _, err = run(argv, capsys)
+    assert code in (0, None), err
+    assert seen["heard"] == [AUDIO]  # the whole file once, not appended to the part
 
 
 def not_cached(monkeypatch):
