@@ -10,10 +10,19 @@ Changes in the 2026-12-08 review:
 - The watch / skim / skip verdict is featured. Every summary has one, and it is the "Read, then decide" payoff.
 - The hero rotates three sample summaries (HTML/CSS, generic made-up channels), one per verdict. The first shows a clickbait title struck through, then what Pod TLDR says it's really about; the other two have plain titles. "See a sample summary" scrolls to them.
 - Under the headline there is no blurb, just two highlights: it's free (it runs on the user's own Claude plan; Pod TLDR charges nothing) and it works inside Claude.
-- Page order: hero, How it works, Install, the problem, Who it's for, then Why Pod TLDR last.
+- Page order: hero, What you get, How it works, Install, then Why I built this last.
 - "No new subscription" applies to YouTube only. Podcast episodes without a feed transcript will need the user's own speech-to-text key, so the page doesn't claim it for podcasts.
 - "Works wherever you use Claude" became "claude.ai, the desktop app and Claude Code", with the exact install steps.
 - The coming-soon strip drops ChatGPT.
+
+Changes later on 2026-12-08, to cut repetition:
+
+- "Why I built this" (the maker's own note, first person) replaced the Why Pod TLDR cards, and took in the problem paragraph and Who it's for. It stays last: visitors deciding whether to try it see what it does and how to install first.
+- The page is likely to be shared from the maker's own posts, so the hero has one line under the coming-soon strip, "A weekend project I built for myself", linking to the note.
+- What you get (the four parts of a summary) moved up to sit right under the sample card it explains.
+- Where each part runs is said once, at the top of Install. The hero just says "Works inside Claude", and How it works step 1 links to Install instead of repeating it.
+- How it works step 3 no longer lists the summary's parts again.
+- Pod TLDR is open source, and people arriving from a shared post often look for the repository first, so the top bar links to GitHub next to Install, and Why I built this says it's open source and points feedback to GitHub issues instead of email. The footer keeps its GitHub link too.
 
 The name is **Pod TLDR**, exactly as on the consent page and the Google sign-in app. The footer must link to the privacy policy (`https://mcp.podtldr.app/privacy`), the terms (`https://mcp.podtldr.app/terms`), the GitHub repository and the contact address (`info@podtldr.app`). Google checks these.
 
@@ -30,15 +39,13 @@ Rejected: "Three hours of podcast. Three minutes to the point." (podcasts aren't
 No subheadline paragraph. Two highlights with check marks:
 
 - **Free.** It runs on your own Claude plan.
-- **Works inside Claude.** claude.ai, the desktop app or Claude Code, with no new app to learn.
+- **Works inside Claude.** No new app to learn.
+
+Under the coming-soon strip, a muted line: *A weekend project I built for myself.* **Read why** (links to Why I built this).
 
 ---
 
-## The problem
-
-The best interviews on AI, markets and engineering run 40 minutes to three hours. The titles are built to make you click, not to tell you what's inside. So you either lose an evening to the wrong episode, or you skip the one that mattered.
-
-## The solution
+## What you get
 
 Pod TLDR reads the transcript for you. In a couple of minutes you get:
 
@@ -65,38 +72,15 @@ Three made-up videos, one per verdict, rotating every 8 seconds. Only the first 
 
 ## How it works
 
-1. **Add Pod TLDR to Claude.** Install the plugin and sign in, in claude.ai, the desktop app or Claude Code.
-2. **Paste a link.** Drop a YouTube link into Claude, or queue a batch on your library page.
-3. **Read, then decide.** Check the verdict, skim the summary, jump to the chapters you want, or skip the video with no regrets.
-
----
-
-## Why Pod TLDR
-
-**Works in the Claude you already use.**
-There's no new app and no new subscription to manage for YouTube. Pod TLDR runs inside Claude, alongside the chats you're already having: claude.ai, the desktop app and Claude Code.
-
-**Built for skimming.**
-Verdict and bottom line first, then ideas ranked, then chapters. You can get the gist in about 30 seconds and the detail in three minutes.
-
-**Every chapter links to the moment.**
-A summary isn't meant to replace the video. It's how you find the 12 minutes worth watching.
-
-**Your library, your way.**
-Summaries pile up in a private library you can browse and search. The library page is your own page in claude.ai: ask Claude to change the layout or what each summary covers, and it will.
-
-**Take it further.**
-A summary is a starting point. Claude can read your library, so ask it to turn this week's summaries into a Friday reading digest, compare what three guests said about interest rates, or pull every book that got recommended into a list.
-
----
-
-## Who it's for
-
-People who use Claude every day and follow more than they have time to watch: long-form podcasts and interviews on the economy, finance, AI, tech, programming and engineering.
+1. **Install the plugin.** Add Pod TLDR to Claude and sign in. The steps are below (links to Install).
+2. **Paste a link.** Drop a YouTube link into Claude Code, or queue a batch on your library page and Claude Code works through it.
+3. **Read, then decide.** Go by the verdict: watch it, jump to the one chapter that matters, or skip it with no regrets.
 
 ---
 
 ## Install
+
+Opens with: **Summarizing runs in Claude Code**, which reads transcripts on your own computer, so install Pod TLDR there. Add it to claude.ai or the desktop app too, to browse your library and queue links. The README has the details.
 
 **claude.ai or the Claude desktop app:** open **Customize**, then **Plugins**. Choose **Add**, then **Add marketplace**, and enter `PodTLDR/podtldr-app`. Install **pod-tldr**, then under **Connectors** connect **Pod TLDR** and sign in.
 
@@ -106,6 +90,18 @@ People who use Claude every day and follow more than they have time to watch: lo
 /plugin marketplace add PodTLDR/podtldr-app
 /plugin install pod-tldr@pod-tldr
 ```
+
+---
+
+## Why I built this
+
+The maker's own note, in the first person. It also carries the problem (long talks, clickbait titles) and who it's for, which no longer have sections of their own.
+
+YouTube and podcasts have always been one of the main ways I keep learning about AI, markets and engineering. In the age of AI, there's more to keep up with than ever: new episodes come out every day, sometimes every hour. I no longer have time for every one- or two-hour talk, and too often I've given that time to a clickbait title that didn't deliver.
+
+So I built Pod TLDR for myself, to know what's in an episode before I give it an hour. If you also follow more long talks than you have time for, I hope you find it useful too.
+
+It's a weekend project, still very experimental, and open source on GitHub (links to the repository). Have feedback? Open an issue (links to the repository's issues). The footer keeps the contact address, which Google checks.
 
 ---
 
