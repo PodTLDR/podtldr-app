@@ -1230,7 +1230,7 @@ def _save(fh, rec):
 
 
 def transcribe_local(
-    audio_url, language, deadline, argv, device=None, allow_download=True
+    audio_url, language, deadline, argv, device=None, allow_download=True, locked=False
 ):
     """Whisper on this computer, in rounds that each end by the deadline.
 
@@ -1239,7 +1239,15 @@ def transcribe_local(
     so a run that stops at the deadline (exit code 5) loses nothing. Any other failure
     removes them, so a retry starts clean. A finished transcript is kept (the audio is
     not), so running the episode again within 3 days, for example after a queue run was
-    stopped before it saved the summary, takes it from there instead of transcribing again."""
+    stopped before it saved the summary, takes it from there instead of transcribing again.
+
+    One process at a time works on an episode: a second one (say /summarize while the
+    queue watcher is on the same link) stops at once instead of writing the same files."""
+    if not locked:
+        with _episode_lock(audio_url):
+            return transcribe_local(
+                audio_url, language, deadline, argv, device, allow_download, True
+            )
     fw = load_engine(argv, deadline)
     device = device or local_device()
     model_name = local_model_name(device)
@@ -1303,7 +1311,7 @@ def transcribe_local(
                 pass
             _mark_gpu_failed()
             return transcribe_local(
-                audio_url, language, deadline, argv, "cpu", allow_download
+                audio_url, language, deadline, argv, "cpu", allow_download, True
             )
         clean_up()
         raise Failed(
@@ -1315,6 +1323,38 @@ def transcribe_local(
         whisper_lang or lang,
         f"faster-whisper {model_name} (local, {'CUDA' if device == 'cuda' else 'CPU'})",
     )
+
+
+class _episode_lock:
+    """An exclusive lock on one episode's files, released when the process ends, even
+    if it is killed. Failed (exit 1) if another process holds it."""
+
+    def __init__(self, audio_url):
+        key = hashlib.sha256(audio_url.encode()).hexdigest()[:16]
+        self.path = os.path.join(stt_cache_dir(), key + ".lock")
+        self.fh = None
+
+    def __enter__(self):
+        self.fh = open(self.path, "a+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(self.fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self.fh.close()
+            raise Failed(
+                "another run on this computer is transcribing this episode right now; "
+                "try again in a few minutes"
+            ) from None
+        return self
+
+    def __exit__(self, *exc):
+        self.fh.close()  # closing the file releases the lock
 
 
 def _load_model(fw, path, model_name, device):

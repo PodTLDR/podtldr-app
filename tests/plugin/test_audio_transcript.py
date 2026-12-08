@@ -791,7 +791,11 @@ def test_local_speech_to_text_gives_timed_segments(net, capsys, monkeypatch, tmp
     (dl,) = [c for c in fake.calls if c["url"].endswith(".mp3")]
     assert dl["deadline"] is not None
     # The audio is removed once the episode is done; the finished transcript is kept.
-    (kept,) = os.listdir(tmp_path / ".cache" / "pod-tldr" / "stt")
+    (kept,) = [
+        f
+        for f in os.listdir(tmp_path / ".cache" / "pod-tldr" / "stt")
+        if not f.endswith(".lock")
+    ]
     assert kept.endswith(".jsonl")
 
 
@@ -871,7 +875,7 @@ def test_local_runs_in_rounds_and_carries_on(net, capsys, monkeypatch, tmp_path)
     assert not [
         f
         for f in os.listdir(tmp_path / ".cache" / "pod-tldr" / "stt")
-        if not f.endswith(".jsonl")
+        if not f.endswith((".jsonl", ".lock"))
     ]
 
 
@@ -981,6 +985,21 @@ def test_a_round_that_reaches_its_deadline_near_the_end_finishes(
     assert code in (0, None), err
     assert len(calls["transcribe"]) == 1
     assert "Sentence 11." in out
+
+
+def test_one_run_at_a_time_works_on_an_episode(net, capsys, monkeypatch):
+    calls = fake_engine(monkeypatch, SPOKEN)
+    net(audio_routes()[1])
+    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    # Another process (the watcher, say) is transcribing the same episode.
+    with fat._episode_lock("https://cdn.example.com/ep1.mp3"):
+        code, _, err = run(argv, capsys)
+    assert code == 1
+    assert "another run on this computer is transcribing this episode" in err
+    assert calls["transcribe"] == []
+    # Once it is done, the lock is free again.
+    code, _, err = run(argv, capsys)
+    assert code in (0, None), err
 
 
 def test_a_model_download_that_runs_out_of_time_says_so(net, capsys, monkeypatch):
@@ -1301,7 +1320,7 @@ def test_queue_runs_do_not_download_the_model(net, capsys, monkeypatch, tmp_path
     assert "small speech model for local speech-to-text is not downloaded yet" in err
     assert "/library-setup" in err
     assert calls["transcribe"] == []
-    assert not [f for f in stt_files(tmp_path) if f != "gpu-failed"]
+    assert not [f for f in stt_files(tmp_path) if not f.endswith(".lock")]
 
 
 def test_a_cut_off_model_download_is_downloaded_again(net, capsys, monkeypatch):
