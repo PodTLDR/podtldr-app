@@ -18,8 +18,14 @@ A feed URL alone is not an item; ``list_episodes`` reads it for the picker.
 
 ``resolve`` reads the feed through ``netguard.safe_fetch`` (public hosts only,
 redirects checked, size and time capped) and fills title, show, duration,
-language, publish date, category and the feed URL as the creator's id. It never
-downloads audio: for an audio link it only asks for the headers.
+language, publish date, category, the cover image and the feed URL as the
+creator's id. It never downloads audio: for an audio link it only asks for the
+headers.
+
+The cover is the episode's ``<itunes:image href>``, else the show's: the
+channel's ``<itunes:image href>``, then its ``<image><url>``. It is passed on as
+the feed gives it; the server keeps only an https address
+(``models.thumbnail_url``) and an ``http:`` one is not upgraded.
 """
 
 from __future__ import annotations
@@ -81,6 +87,7 @@ class Episode:
     audio_url: str | None = None
     audio_type: str | None = None
     link: str | None = None
+    image: str | None = None
     transcripts: tuple[Transcript, ...] = ()
 
 
@@ -92,7 +99,18 @@ class Feed:
     link: str | None = None
     language: str | None = None
     category: str | None = None
+    itunes_image: str | None = None
+    rss_image: str | None = None
     episodes: list[Episode] = field(default_factory=list)
+
+    @property
+    def image(self) -> str | None:
+        """The show's cover: <itunes:image href>, then <image><url>."""
+        return self.itunes_image or self.rss_image
+
+    def cover(self, ep: Episode) -> str | None:
+        """The episode's own cover, else the show's."""
+        return ep.image or self.image
 
 
 # ---------------------------------------------------------------- links
@@ -192,6 +210,11 @@ def _http_url(value: object) -> str | None:
     )
 
 
+def _image_ref(value: object) -> str | None:
+    """An image address as the feed gives it (blank means none). Checked later, by models.thumbnail_url."""
+    return (value.strip() or None) if isinstance(value, str) else None
+
+
 def parse_duration(value: object) -> int | None:
     """itunes:duration: seconds ("3723", "3723.4") or clock time ("1:02:03", "62:03")."""
     if not isinstance(value, str):
@@ -231,7 +254,7 @@ def language_of(value: object) -> str | None:
 
 
 def _episode(item: ET.Element) -> Episode | None:
-    title = guid = pub = link = audio = audio_type = None
+    title = guid = pub = link = audio = audio_type = image = None
     duration: int | None = None
     transcripts: list[Transcript] = []
     for child in item:
@@ -249,6 +272,8 @@ def _episode(item: ET.Element) -> Episode | None:
             audio_type = clean_text(child.get("type"), 100)
         elif name == "duration" and _is_itunes(child.tag):
             duration = parse_duration(child.text)
+        elif name == "image" and _is_itunes(child.tag) and image is None:
+            image = _image_ref(child.get("href"))
         elif name == "transcript" and _is_podcast_ns(child.tag):
             url = _http_url(child.get("url"))
             if url:
@@ -271,6 +296,7 @@ def _episode(item: ET.Element) -> Episode | None:
         audio_url=audio,
         audio_type=audio_type,
         link=link,
+        image=image,
         transcripts=tuple(transcripts),
     )
 
@@ -328,6 +354,13 @@ def _drain(
             feed.author = _text(el, 300)
         elif name == "category" and _is_itunes(el.tag) and feed.category is None:
             feed.category = clean_text(el.get("text"), 100)
+        elif name == "image" and _is_itunes(el.tag) and feed.itunes_image is None:
+            feed.itunes_image = _image_ref(el.get("href"))
+        elif name == "image" and not _ns(el.tag) and feed.rss_image is None:
+            url = next(
+                (c for c in el if _local(c.tag) == "url" and not _ns(c.tag)), None
+            )
+            feed.rss_image = _image_ref(url.text if url is not None else None)
 
 
 # ---------------------------------------------------------------- the provider
@@ -418,6 +451,8 @@ class PodcastFeedProvider:
             published_at=ep.published_at,
             source_category=feed.category,
             canonical_url=canonical,
+            # As the feed gives it: the server keeps only an https address.
+            thumbnail_url=feed.cover(ep),
         )
 
     async def _resolve_audio(self, url: str, http: httpx.AsyncClient) -> ItemMetadata:
