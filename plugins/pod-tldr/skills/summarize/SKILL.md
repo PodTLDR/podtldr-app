@@ -51,8 +51,9 @@ Pass either to the same script.
 - **An Apple Podcasts episode link** (`podcasts.apple.com/…/id<show>?i=<episode>`):
   call Pod TLDR's `resolve_link` with it first. Its `item.platform_id` is the
   same episode in the show's public feed (an episode link or audio link); pass
-  that to the script. If the server says the audio is only available inside
-  Apple Podcasts, tell the user it cannot be summarized.
+  that to the script. If `resolve_link` refuses the link (the audio is only
+  available inside Apple Podcasts, or the show's feed cannot be read), tell
+  the user why and stop.
 
 - **A feed URL alone** makes the script list the latest episodes, each with
   its link, and exit with code 2. Show the list and ask which one; then run

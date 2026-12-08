@@ -72,6 +72,7 @@ def fake_feed(request: httpx.Request) -> httpx.Response:
 # Every stubbed request, as "<host><path>", so a test can tell whether the server asked anyone.
 SEEN: list[str] = []
 NO_FEED_SHOW = "9"  # an Apple show id ending in 9 has no public feed
+GONE_FEED_SHOW = "7"  # one ending in 7 lists a feed that answers 404
 
 
 def apple_tag(show: str) -> str:
@@ -85,6 +86,8 @@ def fake_apple_lookup(request: httpx.Request) -> httpx.Response:
     show = request.url.params.get("id", "")
     tag = apple_tag(show)
     feed = {} if show.endswith(NO_FEED_SHOW) else {"feedUrl": feed_url(tag)}
+    if show.endswith(GONE_FEED_SHOW):
+        feed = {"feedUrl": feed_url(f"missing{tag}")}
     common = {
         "collectionId": int(show),
         "collectionName": f"Apple name of {tag}",

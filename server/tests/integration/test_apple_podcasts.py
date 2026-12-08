@@ -8,14 +8,36 @@ import httpx
 import pytest
 from fastmcp.exceptions import ToolError
 
-from .conftest import NO_FEED_SHOW, SEEN, apple_tag, feed_url
+from .conftest import GONE_FEED_SHOW, NO_FEED_SHOW, SEEN, apple_tag, feed_url
 
 pytestmark = pytest.mark.integration
 
 
-def new_show(no_feed: bool = False) -> str:
+def new_show(last: str = "0") -> str:
+    """A fresh Apple show id; its last digit picks the stub's behaviour (see conftest)."""
     show = str(10**9 + secrets.randbelow(10**9))
-    return show[:-1] + (NO_FEED_SHOW if no_feed else "0")
+    return show[:-1] + last
+
+
+def rest(settings) -> httpx.AsyncClient:
+    """PostgREST with the secret key, to look at shared rows directly."""
+    return httpx.AsyncClient(
+        base_url=f"{settings.supabase_url}/rest/v1",
+        headers={
+            "apikey": settings.supabase_secret_key,
+            "Authorization": f"Bearer {settings.supabase_secret_key}",
+        },
+    )
+
+
+async def apple_aliases(settings, episode: str) -> list[str]:
+    async with rest(settings) as r:
+        got = await r.get(
+            "/item_aliases",
+            params={"platform": "eq.apple_podcasts", "platform_id": f"eq.{episode}"},
+        )
+    assert got.status_code == 200, got.text
+    return [a["item_id"] for a in got.json()]
 
 
 def apple_link(show: str, n: str) -> str:
@@ -42,19 +64,7 @@ async def test_apple_link_first_then_the_feed_pick(new_user, settings):
     assert item["thumbnail_url"] == f"https://is1-ssl.mzstatic.com/{tag}/600x600bb.jpg"
 
     # The alias is written...
-    async with httpx.AsyncClient(
-        base_url=f"{settings.supabase_url}/rest/v1",
-        headers={
-            "apikey": settings.supabase_secret_key,
-            "Authorization": f"Bearer {settings.supabase_secret_key}",
-        },
-    ) as rest:
-        r = await rest.get(
-            "/item_aliases",
-            params={"platform": "eq.apple_podcasts", "platform_id": f"eq.{show}1"},
-        )
-        assert r.status_code == 200, r.text
-        assert [a["item_id"] for a in r.json()] == [item["item_id"]]
+    assert await apple_aliases(settings, f"{show}1") == [item["item_id"]]
 
     # ...so the next Apple link to the episode asks nobody.
     before = len(SEEN)
@@ -91,7 +101,7 @@ async def test_feed_pick_first_then_an_older_apple_link(new_user):
     assert q["entry"]["item"]["item_id"] == item_id
 
 
-async def test_an_episode_missing_from_its_feed_is_its_audio_link(alice):
+async def test_an_episode_missing_from_its_feed_is_its_bare_audio_link(alice):
     show = new_show()
     tag = apple_tag(show)
     q = await alice.call("enqueue", link=apple_link(show, "8"))
@@ -100,17 +110,55 @@ async def test_an_episode_missing_from_its_feed_is_its_audio_link(alice):
         "podcast",
         f"https://cdn.podcast.example/{tag}-8.mp3",
     )
-    assert item["title"] == f"Apple title of {tag}-8"
-    assert item["duration_seconds"] == 600
+    # Stored as a pasted audio link is: the summary supplies the title.
+    assert item["title"] is None and item["creator"] is None
     await alice.call("delete_summary", item=item["item_id"])
 
 
+async def test_an_apple_link_cannot_rename_another_shows_audio_item(new_user, settings):
+    """Apple's episodeUrl is whatever file the podcaster named, maybe another show's.
+
+    Bob's audio item must not take the Apple show's title, show or artwork."""
+    bob = await new_user("bob-audio")
+    alice = await new_user("alice-apple")
+    show = new_show()
+    audio = f"https://cdn.podcast.example/{apple_tag(show)}-8.mp3"
+    mine = (await bob.call("enqueue", link=audio))["entry"]["item"]
+
+    theirs = (await alice.call("enqueue", link=apple_link(show, "8")))["entry"]["item"]
+    assert theirs["item_id"] == mine["item_id"]  # the same file, so the same item
+
+    async with rest(settings) as r:
+        got = await r.get("/items", params={"id": f"eq.{mine['item_id']}"})
+    row = got.json()[0]
+    assert (row["title"], row["creator"], row["creator_id"], row["thumbnail_url"]) == (
+        None,
+        None,
+        None,
+        None,
+    )
+    again = await bob.call("resolve_link", link=audio)
+    assert again["item"]["title"] is None and again["item"]["creator"] is None
+
+
+async def test_an_unreadable_feed_stores_nothing(alice, settings):
+    """The Apple id is not tied to a stand-in, so a later feed pick is still the same item."""
+    show = new_show(GONE_FEED_SHOW)
+    for tool in ("enqueue", "resolve_link"):
+        with pytest.raises(ToolError, match="feed could not be read"):
+            await alice.call(tool, link=apple_link(show, "8"))
+    assert await apple_aliases(settings, f"{show}8") == []
+
+
 async def test_apple_only_and_unknown_episodes_are_refused(alice):
-    show = new_show(no_feed=True)
-    with pytest.raises(ToolError, match="only available inside Apple Podcasts"):
-        await alice.call("enqueue", link=apple_link(show, "1"))
+    show = new_show(NO_FEED_SHOW)
+    for tool in ("enqueue", "resolve_link"):
+        with pytest.raises(ToolError, match="only available inside Apple Podcasts"):
+            await alice.call(tool, link=apple_link(show, "1"))
     with pytest.raises(ToolError, match="no such item"):
         await alice.call("enqueue", link=apple_link(new_show(), "5"))
+    unknown = await alice.call("resolve_link", link=apple_link(new_show(), "5"))
+    assert unknown["exists"] is False
 
 
 async def test_an_apple_show_link_opens_its_feed(alice):

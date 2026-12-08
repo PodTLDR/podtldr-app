@@ -13,11 +13,14 @@ from summarizer_mcp.resolver import ItemNotFound, ResolveError, default_registry
 from summarizer_mcp.resolver import apple as apple_mod
 from summarizer_mcp.resolver.apple import (
     APPLE_ONLY,
+    NOT_IN_FEED,
+    AppleEpisode,
     ApplePodcastsProvider,
     episode_from_lookup,
     episode_from_page,
 )
-from summarizer_mcp.resolver.feed import episode_link
+from summarizer_mcp.resolver.base import ItemMetadata
+from summarizer_mcp.resolver.feed import PodcastFeedProvider, episode_link
 
 PUBLIC_IP = "93.184.215.14"
 SHOW, EPISODE = "1528594034", "1000700000001"
@@ -128,7 +131,9 @@ def feed_xml(*guids: str) -> bytes:
 class Apple:
     """A stub for Apple's two hosts and one feed host, recording every request."""
 
-    def __init__(self, lookup=None, page=None, feed=None):
+    def __init__(
+        self, lookup=None, page=None, feed: bytes | httpx.Response | None = None
+    ):
         self.lookup = lookup if lookup is not None else lookup_json()
         self.page = page
         self.feed = feed if feed is not None else feed_xml(GUID, OLD_GUID)
@@ -154,6 +159,8 @@ class Apple:
                 )
             return httpx.Response(200, content=self.page)
         if host == "feeds.example.com":
+            if isinstance(self.feed, httpx.Response):
+                return self.feed
             return httpx.Response(200, content=self.feed)
         return httpx.Response(404)
 
@@ -245,26 +252,87 @@ async def test_lookup_miss_reads_the_episode_page():
     assert stub.seen[1] == f"podcasts.apple.com/podcast/id{SHOW}?i={OLD_EPISODE}"
 
 
-async def test_guid_not_in_the_feed_uses_the_audio_link():
+async def test_guid_not_in_the_feed_is_its_bare_audio_link():
     stub = Apple(feed=feed_xml("something-else"))
     meta = await resolve(LINK, stub)
     assert meta.stored_as == REG.match(AUDIO)
     assert meta.stored_as.platform == "podcast"
     assert meta.aliases == (("apple_podcasts", EPISODE),)
-    # Described from Apple's catalog, with the show from the feed.
-    assert meta.title == "Latest, as Apple names it"
-    assert meta.creator == "Example Show (feed)" and meta.creator_id == FEED
-    assert meta.duration_seconds == 3723
-    assert meta.published_at == "2026-12-01T10:00:00+00:00"
-    assert meta.canonical_url == "https://cdn.example.com/latest.mp3?aid=rss_feed"
-    assert meta.thumbnail_url == ART
+    # Stored as a pasted audio link is: the file may be another show's, and items
+    # are shared, so nothing Apple or the feed says about it is written.
+    assert meta == ItemMetadata(
+        aliases=(("apple_podcasts", EPISODE),), stored_as=meta.stored_as
+    )
 
 
-async def test_unreadable_feed_uses_the_audio_link():
-    stub = Apple(feed=b"<html>not a feed</html>")
-    meta = await resolve(LINK, stub)
-    assert meta.stored_as == REG.match(AUDIO)
-    assert meta.creator == "The Example Show"  # Apple's name for the show
+@pytest.mark.parametrize(
+    "audio",
+    [
+        "https://cdn.example.com/stream?id=1",  # no audio extension
+        "https://feeds.evil.example/x.xml#guid=someone-elses",  # not an audio file
+    ],
+)
+async def test_guid_not_in_the_feed_and_no_audio_file(audio):
+    data = lookup_json()
+    data["results"][1]["episodeUrl"] = audio
+    stub = Apple(lookup=data, feed=feed_xml("something-else"))
+    with pytest.raises(ResolveError, match="no longer in its show's feed"):
+        await resolve(LINK, stub)
+    assert NOT_IN_FEED.startswith("This episode is no longer")
+
+
+@pytest.mark.parametrize(
+    "feed",
+    [
+        b"<html>not a feed</html>",  # a CDN's error page served as 200
+        httpx.Response(404),
+        httpx.Response(503),
+    ],
+)
+async def test_an_unreadable_feed_stores_nothing(feed):
+    """Only a feed that was read and lacks the guid falls back: otherwise the Apple
+    id would be tied to the audio item for good, and a feed pick would be another item."""
+    with pytest.raises(ResolveError, match="feed could not be read"):
+        await resolve(LINK, Apple(feed=feed))
+
+
+async def test_a_slow_feed_stores_nothing(monkeypatch):
+    monkeypatch.setattr(apple_mod, "DEADLINE", 0.05)
+
+    async def handler(request):
+        if request.headers["host"] == "feeds.example.com":
+            await asyncio.sleep(1)
+        return Apple()(request)
+
+    m = REG.match(LINK)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        with pytest.raises(ResolveError, match="feed took too long"):
+            await REG.resolve(m, http)
+
+
+async def test_the_feeds_own_cover_comes_first(monkeypatch):
+    feeds = PodcastFeedProvider(public)
+    plain = feeds.metadata
+    monkeypatch.setattr(
+        feeds,
+        "metadata",
+        lambda f, e: ItemMetadata(
+            **{**vars(plain(f, e)), "thumbnail_url": "https://example.com/cover.jpg"}
+        ),
+    )
+    apple = ApplePodcastsProvider(feeds)
+    m = REG.match(LINK)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(Apple())) as http:
+        meta = await apple.resolve(m, http)
+    assert meta.thumbnail_url == "https://example.com/cover.jpg"
+
+
+async def test_lookup_knows_the_feed_when_the_page_does_not():
+    """An old episode whose page names no feed still uses the feed the lookup lists."""
+    stub = Apple(page=page_html(feed=None))
+    link = f"https://podcasts.apple.com/podcast/id{SHOW}?i={OLD_EPISODE}"
+    meta = await resolve(link, stub)
+    assert meta.stored_as == REG.match(episode_link(FEED, OLD_GUID))
 
 
 async def test_no_feed_is_refused():
@@ -346,7 +414,11 @@ def test_lookup_ignores_other_shows_and_bad_fields():
     assert ep is not None
     assert ep.duration_seconds is None and ep.published_at is None
     assert ep.audio_url is None and ep.guid == GUID
-    assert episode_from_lookup(data, SHOW, "9") is None
+    # Not in the lookup: only the show's row, for its feed.
+    assert episode_from_lookup(data, SHOW, "9") == AppleEpisode(
+        feed_url=FEED, show="The Example Show", artwork=SHOW_ART
+    )
+    assert episode_from_lookup({"results": []}, SHOW, "9") is None
     assert episode_from_lookup({"results": "x"}, SHOW, EPISODE) is None
 
 
@@ -361,4 +433,11 @@ def test_page_without_the_block_or_the_episode():
     assert episode_from_page(page_html(), SHOW, "123") is None
     broken = b'<script type="application/json" id="serialized-server-data">{</script>'
     assert episode_from_page(broken, SHOW, OLD_EPISODE) is None
+    deep = (
+        b'<script type="application/json" id="serialized-server-data">'
+        + b"[" * 100_000
+        + b"]" * 100_000
+        + b"</script>"
+    )
+    assert episode_from_page(deep, SHOW, OLD_EPISODE) is None
     assert APPLE_ONLY.endswith("inside Apple Podcasts.")

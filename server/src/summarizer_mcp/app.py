@@ -523,8 +523,20 @@ def create_server(
             "stored" if known and known.get("title") else "none"
         )
         if supported and source == "none":
-            meta, looked, _ = await lookup(m)
+            meta, looked, why = await lookup(m)
             exists = True if known else looked
+            if (
+                not known
+                and looked is not False
+                and stored_elsewhere(m)
+                and (meta is None or meta.stored_as is None)
+            ):
+                # The link stands for an item that cannot be named (an Apple-only
+                # show, an unreadable feed): say why, as enqueue does, rather than
+                # hand back a bare Apple id. "No such episode" stays exists=False.
+                raise ToolError(
+                    why or f"{m.platform} could not be asked about this link."
+                )
             if meta and meta.stored_as and not known:
                 # The link stands for another item (an Apple episode is its feed
                 # episode): answer for that one, as enqueue would store it.

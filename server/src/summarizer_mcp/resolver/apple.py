@@ -19,9 +19,12 @@ Finding the feed and the guid:
    the episode's ``guid``, its show's ``feedUrl`` and its ``streamUrl``. Only
    that block is read, and only as a fallback, because Apple can change the page.
 3. The feed is read through ``PodcastFeedProvider`` (so through ``netguard``).
-   If the guid is not in the feed (some feeds list only the latest few
-   episodes), the episode's audio link is used instead, which the feed provider
-   also accepts as an item.
+   If the feed was read and the guid is not in it (some feeds list only the
+   latest few episodes), the episode's audio link is stored instead, as a
+   pasted audio link is: with no title, show or artwork, because that file may
+   belong to another show (see ``from_feed``). A feed that cannot be read
+   refuses the link and stores nothing, so a later try can still find the
+   feed episode.
 
 A show with no feed (Apple-only or subscriber-only audio) cannot be summarized
 from here and is refused.
@@ -32,6 +35,7 @@ deadline, even though the hosts are fixed.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass, replace
@@ -51,10 +55,9 @@ from .base import (
     path_parts,
 )
 from .feed import (
-    Episode,
-    Feed,
     PodcastFeedProvider,
     episode_link,
+    is_audio_path,
     normalize_url,
     parse_duration,
 )
@@ -68,6 +71,10 @@ MAX_LOOKUP_BYTES = 8 * 1024 * 1024
 MAX_PAGE_BYTES = 4 * 1024 * 1024
 DEADLINE = 8.0
 APPLE_ONLY = "This episode's audio is only available inside Apple Podcasts."
+NOT_IN_FEED = (
+    "This episode is no longer in its show's feed, and Apple names no audio "
+    "file for it that can be read here."
+)
 _PAGE_DATA = re.compile(
     rb'<script[^>]*\bid="serialized-server-data"[^>]*>(.*?)</script>', re.S
 )
@@ -180,7 +187,10 @@ def episode_from_lookup(data: object, show: str, episode: str) -> AppleEpisode |
                 duration_seconds=_seconds(r.get("trackTimeMillis"), 1000),
                 published_at=_date(r.get("releaseDate")),
             )
-    return found.fill(show_row) if found else None
+    if found:
+        return found.fill(show_row)
+    # Not among the latest 200: the show's feed may still be needed.
+    return show_row if show_row != AppleEpisode() else None
 
 
 def episode_from_page(html: bytes, show: str, episode: str) -> AppleEpisode | None:
@@ -190,7 +200,7 @@ def episode_from_page(html: bytes, show: str, episode: str) -> AppleEpisode | No
         return None
     try:
         data = json.loads(m.group(1))
-    except ValueError:
+    except ValueError, RecursionError:
         return None
     stack: list[Any] = [data]
     seen = 0
@@ -308,27 +318,20 @@ class ApplePodcastsProvider:
             found = (
                 await self.from_page(match, show, episode, http) or AppleEpisode()
             ).fill(found)
-            if found == AppleEpisode():
-                raise ItemNotFound("Apple Podcasts has no such episode.")
+        if not (found.guid or found.audio_url):
+            raise ItemNotFound("Apple Podcasts has no such episode.")
         if not found.feed_url:
             raise ResolveError(APPLE_ONLY)
         resolved = await self.from_feed(found, http)
-        meta = resolved.metadata
-        # The alias is Apple's own id for this episode, and the feed and guid it
-        # maps to come from Apple's catalog, not from a feed a user named. So the
-        # problem that keeps feed enclosures out of the aliases (any feed can name
-        # any audio file) does not apply: storing it lets the next Apple link to
-        # this episode resolve without asking anyone.
+        # The alias is Apple's own id for this episode; only Apple assigns it, and
+        # a user can only name it. It points at the item Apple's catalog names, so
+        # storing it lets the next Apple link to this episode resolve without
+        # asking anyone, and it cannot rename or take over anything.
         return Resolved(
             resolved.item,
             replace(
-                meta,
-                title=meta.title or found.title,
-                creator=meta.creator or found.show,
-                duration_seconds=meta.duration_seconds or found.duration_seconds,
-                published_at=meta.published_at or found.published_at,
-                thumbnail_url=found.artwork or meta.thumbnail_url,
-                aliases=(*meta.aliases, (PLATFORM, match.platform_id)),
+                resolved.metadata,
+                aliases=(*resolved.metadata.aliases, (PLATFORM, match.platform_id)),
                 stored_as=resolved.item,
             ),
         )
@@ -385,35 +388,39 @@ class ApplePodcastsProvider:
         return episode_from_page(body, show, episode)
 
     async def from_feed(self, found: AppleEpisode, http: httpx.AsyncClient) -> Resolved:
-        """The feed episode with this guid, else the episode's audio link."""
+        """The feed episode with this guid, else (only if the feed was read and lacks it) the audio link.
+
+        ResolveError when the feed cannot be read: nothing is stored then, so the
+        Apple id is never tied to a stand-in while its feed episode may exist."""
         feed_url = found.feed_url or ""
-        feed: Feed | None
         try:
-            feed = await self.feeds.fetch_feed(feed_url, http)
-        except ItemNotFound:
-            feed = None  # gone, private or unreadable; the audio link may still work
-        ep = (
-            next((e for e in feed.episodes if e.guid == found.guid), None)
-            if feed
-            else None
-        )
-        if feed and ep and (m := self._feed_match(episode_link(feed_url, ep.guid))):
-            return Resolved(m, self.feeds.metadata(feed, ep))
+            async with asyncio.timeout(DEADLINE):
+                feed = await self.feeds.fetch_feed(feed_url, http)
+        except TimeoutError as e:
+            raise ResolveError("The show's feed took too long to answer.") from e
+        except (ItemNotFound, ResolveError) as e:
+            raise ResolveError(f"The show's feed could not be read. {e}") from e
+        ep = next((e for e in feed.episodes if e.guid == found.guid), None)
+        if ep and (m := self._feed_match(episode_link(feed_url, ep.guid))):
+            # Stored under the feed's own key, <feed URL>#guid=<guid>, and described
+            # by that feed alone: exactly what a feed pick of this episode writes.
+            # Apple only says which feed and guid; the feed speaks for itself.
+            meta = self.feeds.metadata(feed, ep)
+            # Apple's artwork only when the feed has none of its own, so the
+            # shared thumbnail does not flip between the two.
+            return Resolved(
+                m, replace(meta, thumbnail_url=meta.thumbnail_url or found.artwork)
+            )
         m = self._feed_match(found.audio_url)
-        if m is None:
-            raise ResolveError(APPLE_ONLY)
-        # Not in the feed (it lists only its latest episodes): the audio file
-        # Apple names is the item, described from Apple's catalog and the feed.
-        ep = Episode(
-            guid=m.platform_id,
-            title=found.title,
-            published_at=found.published_at,
-            duration_seconds=found.duration_seconds,
-            audio_url=m.platform_id,
-        )
-        return Resolved(
-            m, self.feeds.metadata(feed or Feed(url=feed_url, title=found.show), ep)
-        )
+        if m is None or not is_audio_path(urlsplit(m.platform_id).path):
+            raise ResolveError(NOT_IN_FEED)
+        # Not in the feed (it lists only its latest episodes): the audio file is the
+        # item, stored the way a pasted audio link is, with no title, show, artwork
+        # or feed. Apple's episodeUrl is whatever enclosure the podcaster gave it,
+        # so it may be another show's file, and items are shared: describing it
+        # here would rename that show's item for everyone (see feed.py). The
+        # summary supplies the title later.
+        return Resolved(m, ItemMetadata())
 
     def _feed_match(self, link: str | None) -> LinkMatch | None:
         url = parse_link(link) if link else None
