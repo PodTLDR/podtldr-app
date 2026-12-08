@@ -8,7 +8,7 @@ summary text). Limits are the page's own.
 Tags written from the transcript, the same on every platform: topics[],
 format, level, shelfLife, people[{name, role}], resources[{name, kind, time}],
 quotes[{text, speaker, time}]. Facts the run saw at the source: creatorId,
-creatorUrl, publishedAt, transcriptSource.
+creatorUrl, publishedAt, transcriptSource, thumbnailUrl (https only).
 """
 
 from __future__ import annotations
@@ -56,6 +56,12 @@ PUBLISHED = re.compile(
     r"^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2}))?$"
 )
 HTTPS_URL = re.compile(r"^https://[^\s\x00-\x1f\x7f]+$")
+# A thumbnail goes into <img src> on the library page: https only, a host, no
+# user info, no quotes, angle brackets or backslashes.
+THUMBNAIL_URL = re.compile(
+    r"^https://[A-Za-z0-9.-]+(?::\d{1,5})?(?:[/?#][^\s\"'<>\\\x00-\x1f\x7f]*)?$"
+)
+MAX_THUMBNAIL_URL = 2048
 LANGUAGE = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 ORIGIN = re.compile(r"^[a-z][a-z0-9_:-]{0,39}$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -249,6 +255,11 @@ class SummaryInput(BaseModel):
         description="Where the transcript came from: captions_manual, captions_auto, publisher "
         "(a transcript the publisher put out), or speech_to_text.",
     )
+    thumbnailUrl: str | None = Field(
+        None,
+        description="An https link to the item's cover image or thumbnail, as the source gave it. "
+        "Only https:// is kept; any other address is dropped and the summary saves without it.",
+    )
 
     @field_validator("rating", mode="before")
     @classmethod
@@ -276,6 +287,19 @@ class SummaryInput(BaseModel):
         if not LANGUAGE.match(v) or len(v) > 35:
             raise ValueError('a language must be a tag such as "en" or "zh-Hans"')
         return v
+
+
+def thumbnail_url(value: Any) -> str | None:
+    """The value if it is a usable https thumbnail address, else None.
+
+    The one check for every thumbnail, whoever supplies it: a provider's lookup,
+    save_summary, or a summary its owner wrote straight to the database. Any
+    other scheme (http:, data:, javascript:, ...) means no thumbnail at all.
+    """
+    if not isinstance(value, str):
+        return None
+    v = value.strip()
+    return v if len(v) <= MAX_THUMBNAIL_URL and THUMBNAIL_URL.match(v) else None
 
 
 def _choice(value: Any, choices: tuple[str, ...]) -> str | None:
@@ -449,6 +473,7 @@ def normalize_summary(raw: Any) -> tuple[dict[str, Any], list[str]]:
         else None,
         "publishedAt": published if PUBLISHED.match(published) else None,
         "transcriptSource": _choice(raw.get("transcriptSource"), TRANSCRIPT_SOURCES),
+        "thumbnailUrl": thumbnail_url(raw.get("thumbnailUrl")),
     }
     return summary, sorted(set(cut))
 
@@ -483,6 +508,9 @@ class ItemOut(BaseModel):
     )
     source_category: str | None = Field(
         None, description="The platform's own category or genre."
+    )
+    thumbnail_url: str | None = Field(
+        None, description="An https link to the item's thumbnail or cover image."
     )
 
 
@@ -529,6 +557,7 @@ class SummaryOut(BaseModel):
     creatorUrl: str | None = None
     publishedAt: str | None = None
     transcriptSource: TranscriptSource | None = None
+    thumbnailUrl: str | None = None
 
 
 class ResolveResult(BaseModel):
