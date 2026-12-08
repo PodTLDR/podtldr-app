@@ -9,7 +9,7 @@ import json
 import os
 import re
 import sys
-import threading
+import time
 import types
 from pathlib import Path
 
@@ -101,6 +101,7 @@ def isolated(monkeypatch, tmp_path):
         "POD_TLDR_LOCAL_MODEL",
         "POD_TLDR_LOCAL_DEVICE",
         fat.UV_RERUN_ENV,
+        fat.DEADLINE_ENV,
         "CLAUDE_CODE_REMOTE",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -771,8 +772,24 @@ def test_local_speech_to_text_gives_timed_segments(net, capsys, monkeypatch, tmp
     assert downloads == ["https://cdn.example.com/ep1.mp3"]
     (dl,) = [c for c in fake.calls if c["url"].endswith(".mp3")]
     assert dl["deadline"] is not None
-    # Nothing is left behind once the episode is done.
-    assert os.listdir(tmp_path / ".cache" / "pod-tldr" / "stt") == []
+    # The audio is removed once the episode is done; the finished transcript is kept.
+    (kept,) = os.listdir(tmp_path / ".cache" / "pod-tldr" / "stt")
+    assert kept.endswith(".jsonl")
+
+
+def test_a_finished_transcript_is_not_transcribed_again(net, capsys, monkeypatch):
+    # A queue run stopped after the transcript but before the summary was saved:
+    # the next run takes the finished transcript instead of starting from 0.
+    calls = fake_engine(monkeypatch, SPOKEN)
+    downloads, routes = audio_routes()
+    net(routes)
+    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    code, first, _ = run(argv, capsys)
+    assert code in (0, None)
+    code, again, err = run(argv, capsys)
+    assert code in (0, None), err
+    assert again == first
+    assert len(calls["transcribe"]) == 1 and len(downloads) == 1
 
 
 def test_local_model_and_device_can_be_chosen(net, capsys, monkeypatch, tmp_path):
@@ -830,30 +847,166 @@ def test_local_runs_in_rounds_and_carries_on(net, capsys, monkeypatch, tmp_path)
     assert re.findall(r"Sentence (\d+)", text) == [str(i) for i in range(12)]
     # The audio was downloaded once, kept between rounds, and removed at the end.
     assert len(downloads) == 1
-    assert os.listdir(tmp_path / ".cache" / "pod-tldr" / "stt") == []
+    assert not [
+        f
+        for f in os.listdir(tmp_path / ".cache" / "pod-tldr" / "stt")
+        if not f.endswith(".jsonl")
+    ]
+
+
+def not_cached(monkeypatch):
+    engine = sys.modules["faster_whisper"]
+
+    def download_model(name, local_files_only=False):
+        assert local_files_only, "the download itself runs in a child process"
+        raise FileNotFoundError("not cached")
+
+    engine.download_model = download_model
+
+
+# Like huggingface_hub's snapshot_download: files come down on pool threads that
+# Python waits for at exit, so only killing the process stops them.
+SLOW_DOWNLOAD = (
+    "import time\n"
+    "from concurrent.futures import ThreadPoolExecutor\n"
+    "ThreadPoolExecutor(2).submit(time.sleep, 30)\n"
+)
 
 
 def test_a_model_download_that_runs_out_of_time_says_so(net, capsys, monkeypatch):
     fake_engine(monkeypatch, SPOKEN)
-    release = threading.Event()
-    engine = sys.modules["faster_whisper"]
-
-    def slow_download(name, local_files_only=False):
-        if local_files_only:
-            raise FileNotFoundError("not cached")
-        release.wait(5)
-        return f"/models/{name}"
-
-    engine.download_model = slow_download
-    monkeypatch.setattr(fat, "LOCAL_BUDGET", 0.2)
+    not_cached(monkeypatch)
+    monkeypatch.setattr(
+        fat, "_download_cmd", lambda name: [sys.executable, "-c", SLOW_DOWNLOAD]
+    )
+    monkeypatch.setattr(fat, "LOCAL_BUDGET", 1)
     net(audio_routes()[1])
-    try:
-        code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
-    finally:
-        release.set()
+    started = time.monotonic()
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert time.monotonic() - started < 10, "the download outlived the deadline"
     assert code == 5
     assert "Downloading the small speech model (about 0.5 GB)" in err
     assert "still downloading" in err and "run the same command again" in err
+
+
+def test_the_model_download_child_gives_the_path_or_the_reason(
+    net, capsys, monkeypatch
+):
+    calls = fake_engine(monkeypatch, SPOKEN)
+    not_cached(monkeypatch)
+    net(audio_routes()[1])
+    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    script = "import sys; print('fetching…'); print('/hf/' + sys.argv[1])"
+    monkeypatch.setattr(
+        fat, "_download_cmd", lambda name: [sys.executable, "-c", script, name]
+    )
+    code, _, err = run(argv, capsys)
+    assert code in (0, None), err
+    assert calls["models"][0][0] == "/hf/small"
+
+    script = "import sys; sys.exit('OSError: no space left on device')"
+    monkeypatch.setattr(
+        fat, "_download_cmd", lambda name: [sys.executable, "-c", script, name]
+    )
+    monkeypatch.setenv("POD_TLDR_LOCAL_MODEL", "base")  # not finished before
+    code, _, err = run(argv, capsys)
+    assert code == 1
+    assert "base speech model could not be downloaded: OSError: no space left" in err
+
+
+def stt_files(tmp_path):
+    return sorted(os.listdir(tmp_path / ".cache" / "pod-tldr" / "stt"))
+
+
+def test_running_out_of_time_before_transcribing_keeps_the_progress(
+    net, capsys, monkeypatch, tmp_path
+):
+    clock = Clock()
+    monkeypatch.setattr(fat.time, "monotonic", clock)
+    monkeypatch.setattr(fat, "LOCAL_BUDGET", 35)
+    calls = fake_engine(
+        monkeypatch, SPOKEN, on_segment=lambda: setattr(clock, "now", clock.now + 10)
+    )
+    net(audio_routes()[1])
+    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    assert run(argv, capsys)[0] == 5
+    saved = stt_files(tmp_path)
+    # The next round spends its whole budget loading the model.
+    Model = sys.modules["faster_whisper"].WhisperModel
+
+    class SlowModel(Model):
+        def __init__(self, *a, **k):
+            clock.now += 40
+            super().__init__(*a, **k)
+
+    sys.modules["faster_whisper"].WhisperModel = SlowModel
+    code, _, err = run(argv, capsys)
+    assert code == 5, err
+    assert "ran out of time" in err and "run the same command again" in err
+    assert stt_files(tmp_path) == saved
+    sys.modules["faster_whisper"].WhisperModel = Model
+    while code == 5:
+        code, out, err = run(argv, capsys)
+    assert code in (0, None), err
+    assert [round(c[0], 1) for c in calls["transcribe"]] == [0, 49.5, 99.5]
+
+
+def test_a_cut_off_progress_line_is_dropped(net, capsys, monkeypatch, tmp_path):
+    clock = Clock()
+    monkeypatch.setattr(fat.time, "monotonic", clock)
+    monkeypatch.setattr(fat, "LOCAL_BUDGET", 35)
+    calls = fake_engine(
+        monkeypatch, SPOKEN, on_segment=lambda: setattr(clock, "now", clock.now + 10)
+    )
+    net(audio_routes()[1])
+    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    assert run(argv, capsys)[0] == 5
+    (progress,) = [f for f in stt_files(tmp_path) if f.endswith(".jsonl")]
+    with open(tmp_path / ".cache" / "pod-tldr" / "stt" / progress, "a") as fh:
+        fh.write('{"s": 49.5, "e": 5')  # the run was killed mid-write
+    code, _, err = run(argv, capsys)
+    assert code == 5 and "Carrying on from 00:49" in err
+    code, _, err = run(argv, capsys)
+    assert code in (0, None) and "Carrying on from 01:39" in err, (
+        "the third round lost round 2"
+    )
+    assert [round(c[0], 1) for c in calls["transcribe"]] == [0, 49.5, 99.5]
+
+
+@pytest.mark.parametrize(
+    "feed_lang, passed",
+    [("en-us", "en"), ("nb-no", "no"), ("iw", "he"), ("fil", "tl"), ("xx", None)],
+)
+def test_feed_languages_whisper_does_not_know_are_detected(
+    net, capsys, monkeypatch, feed_lang, passed
+):
+    calls = fake_engine(monkeypatch, SPOKEN)
+    tok = types.ModuleType("faster_whisper.tokenizer")
+    tok._LANGUAGE_CODES = ("en", "no", "he", "tl", "zh")
+    monkeypatch.setitem(sys.modules, "faster_whisper.tokenizer", tok)
+    net(audio_routes()[1])
+    code, _, err = run(
+        [FEED_URL + "#guid=ep-1", "--stt", "local", "--lang", feed_lang], capsys
+    )
+    assert code in (0, None), err
+    assert calls["transcribe"][0][1]["language"] == passed
+
+
+def test_the_uv_rerun_keeps_the_rounds_deadline(net, capsys, monkeypatch):
+    calls = fake_engine(monkeypatch, SPOKEN)
+    monkeypatch.setenv(fat.UV_RERUN_ENV, "1")
+    monkeypatch.setenv(
+        fat.DEADLINE_ENV, f"{time.time() - 1:.3f}"
+    )  # the parent used it up
+    downloads, routes = audio_routes()
+    net(routes)
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code == 5 and "ran out of time" in err
+    assert calls["transcribe"] == []
+    # Outside a uv rerun the variable is ignored.
+    monkeypatch.delenv(fat.UV_RERUN_ENV)
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code in (0, None), err
 
 
 def no_engine(monkeypatch):
@@ -897,6 +1050,9 @@ def test_missing_faster_whisper_reruns_under_uv(net, capsys, monkeypatch):
         "en-us",
     ]
     assert seen["env"][fat.UV_RERUN_ENV] == "1"
+    # The child gets what is left of this round, not a fresh budget.
+    left = float(seen["env"][fat.DEADLINE_ENV]) - time.time()
+    assert fat.LOCAL_BUDGET - 30 < left <= fat.LOCAL_BUDGET
 
 
 def test_a_failed_uv_install_is_a_clear_failure(net, capsys, monkeypatch):
