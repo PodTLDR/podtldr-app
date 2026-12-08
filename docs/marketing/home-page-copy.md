@@ -22,7 +22,7 @@ Changes later on 2026-12-08, to cut repetition:
 - What you get (the four parts of a summary) moved up to sit right under the sample card it explains.
 - Where each part runs is said once, at the top of Install. The hero just says "Works inside Claude", and How it works step 1 links to Install instead of repeating it.
 - How it works step 3 no longer lists the summary's parts again.
-- Pod TLDR is open source, and people arriving from a shared post often look for the repository first, so the top bar links to GitHub next to Install, and Why I built this says it's open source and invites issues. The footer keeps its GitHub link too.
+- Pod TLDR is open source, and people arriving from a shared post often look for the repository first, so the top bar links to GitHub next to Install, and Why I built this says it's open source and points feedback to GitHub issues instead of email. The footer keeps its GitHub link too.
 
 The name is **Pod TLDR**, exactly as on the consent page and the Google sign-in app. The footer must link to the privacy policy (`https://mcp.podtldr.app/privacy`), the terms (`https://mcp.podtldr.app/terms`), the GitHub repository and the contact address (`info@podtldr.app`). Google checks these.
 
@@ -101,7 +101,7 @@ YouTube and podcasts have always been one of the main ways I keep learning about
 
 So I built Pod TLDR for myself, to know what's in an episode before I give it an hour. If you also follow more long talks than you have time for, I hope you find it useful too.
 
-It's a weekend project, still very experimental, and open source on GitHub (links to the repository). Have feedback? Open an issue or email me at info@podtldr.app.
+It's a weekend project, still very experimental, and open source on GitHub (links to the repository). Have feedback? Open an issue (links to the repository's issues). The footer keeps the contact address, which Google checks.
 
 ---
 
