@@ -515,3 +515,64 @@ def test_unreachable_server_is_logged_not_fatal(env, server):
     assert r.returncode == 1
     assert state(env)["last_result"] == "server_unreachable"
     assert not (env["tmp"] / "claude.args").exists()
+
+
+# ------------------------------------------------------------------ local speech-to-text
+
+
+def load_watcher():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("pod_tldr_watch_under_test", WATCHER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.mark.parametrize(
+    "keys, env_value, limit",
+    [
+        (None, None, 30),
+        ("GROQ_API_KEY=x\n", None, 30),
+        ("POD_TLDR_STT=local\n", None, 55),
+        ("export POD_TLDR_STT='local'\n", None, 55),
+        ("POD_TLDR_STT=groq\n", None, 30),
+        (None, "local", 55),
+    ],
+)
+def test_local_speech_to_text_gives_a_run_55_minutes(
+    tmp_path, monkeypatch, keys, env_value, limit
+):
+    w = load_watcher()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("POD_TLDR_KEYS_FILE", raising=False)
+    monkeypatch.delenv("POD_TLDR_STT", raising=False)
+    if env_value:
+        monkeypatch.setenv("POD_TLDR_STT", env_value)
+    if keys:
+        (tmp_path / ".config/pod-tldr").mkdir(parents=True)
+        (tmp_path / ".config/pod-tldr/keys.env").write_text(keys)
+    assert w.run_timeout() == limit * 60
+
+    # The run is started with that limit, and a run past it says how long it had.
+    claude = tmp_path / "claude"
+    claude.write_text("#!/bin/sh\n")
+    claude.chmod(0o755)
+    monkeypatch.setattr(w, "transcript_scripts", lambda: ["/p/fetch_transcript.py"])
+    seen = {}
+
+    def too_slow(cmd, timeout, **kw):
+        seen["timeout"] = timeout
+        raise subprocess.TimeoutExpired(cmd, timeout, output=b"partial output")
+
+    monkeypatch.setattr(w.subprocess, "run", too_slow)
+    code, out = w.run_claude({"claude": str(claude)})
+    assert seen["timeout"] == limit * 60
+    assert code == 124 and f"(stopped after {limit} minutes)" in out
+
+
+def test_the_systemd_unit_allows_the_longest_run():
+    w = load_watcher()
+    service = w.systemd_units(120, "/usr/bin/claude")[w.UNIT + ".service"]
+    assert f"TimeoutStartSec={w.LOCAL_RUN_TIMEOUT + 300}\n" in service
