@@ -17,6 +17,7 @@ pytestmark = pytest.mark.integration
 TOOLS = {
     # name: (readOnlyHint, destructiveHint)
     "resolve_link": (True, None),
+    "list_feed_episodes": (True, None),
     "enqueue": (False, False),
     "list_queue": (True, None),
     "claim_next": (False, False),

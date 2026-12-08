@@ -165,8 +165,8 @@ def test_planned_platforms_reject(link):
     assert REG.match(link) is None, link
 
 
-def test_only_youtube_resolves():
-    assert REG.resolvable_platforms == ["youtube"]
+def test_youtube_and_podcast_feeds_resolve():
+    assert REG.resolvable_platforms == ["youtube", "podcast"]
 
 
 def _http(handler):

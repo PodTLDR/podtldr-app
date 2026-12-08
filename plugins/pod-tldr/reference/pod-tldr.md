@@ -62,7 +62,7 @@ cut, not rejected.
 | Field | Value |
 |---|---|
 | `title` | The title from the transcript script's header (up to 160 characters) |
-| `creator` | The channel from the header (up to 160) |
+| `creator` | The channel, or for a podcast the show, from the header (up to 160) |
 | `durationSeconds` | Whole seconds: the seconds value of the last transcript line |
 | `language` | The transcript's language code from the header, such as `en` |
 | `bottomLine` | Two or three sentences: what it really is and its main takeaway (up to 1800) |
@@ -79,9 +79,9 @@ cut, not rejected.
 | `resources` | Up to 20 objects `{"name": "...", "kind": "book", "time": "12:01"}` for books, papers, tools, products or sites recommended or cited. `name` includes the author if given; `kind` is `book`, `paper`, `tool`, `product`, `website` or `other`; `time` as in `timeline`, or `""`. Often empty. |
 | `quotes` | Up to 3 objects `{"text": "...", "speaker": "...", "time": "9:14"}`: notable lines, word for word from the transcript. Often empty. |
 | `publishedAt` | The header's `Published` value, unchanged (`YYYY-MM-DD` or a full ISO 8601 date and time). Leave out if unknown. |
-| `creatorId` | The header's `Channel ID` (`UC…`). Leave out if unknown. |
-| `creatorUrl` | The header's `Channel URL`. Leave out if unknown. |
-| `transcriptSource` | From the header's `Captions`: `captions_manual` for `manual`, `captions_auto` for `auto`. Leave out for `unknown`. |
+| `creatorId` | The header's `Channel ID` (`UC…`), or for a podcast its `Feed URL`. Leave out if unknown. |
+| `creatorUrl` | The header's `Channel URL`, or for a podcast its `Show URL`. Leave out if unknown. |
+| `transcriptSource` | From the header's `Captions`: `captions_manual` for `manual`, `captions_auto` for `auto`. Leave out for `unknown`. A podcast header gives `Transcript source` directly: `publisher` or `speech_to_text`. |
 
 Leave out `summaryLanguage`: the server fills it from the user's
 `summary_language` setting. Write the summary text in that language (read it

@@ -11,6 +11,7 @@ A remote MCP server that owns the queue and the library of summaries. It stores 
 | Tool | Changes data | What it does |
 |---|---|---|
 | `resolve_link` | no | Identify a link: platform, id, canonical URL, title, creator, and its state in your library. Saves nothing. An item that only other users added looks exactly like one nobody has added. |
+| `list_feed_episodes` | no | Read a podcast's RSS feed and list its episodes, newest first, each with the episode link to pass to `enqueue`. Saves nothing. |
 | `enqueue` | yes | Add a link to your queue. A failed entry goes back to `queued`; this is the retry. Adding an item someone else already summarized still queues a run of your own. |
 | `list_queue` | no | Your entries that are `queued`, `processing` or `failed`, oldest first. |
 | `claim_next` | yes | Take your oldest waiting entry, with a lease. Returns `entry: null` when nothing waits. |
@@ -28,6 +29,17 @@ A remote MCP server that owns the queue and the library of summaries. It stores 
 A device token can do one thing: `GET /watch/pending` with `Authorization: Bearer ptd_…` answers `{"pending": n}`, the number of your entries that `claim_next` would hand out now (`queued`, or `processing` with an expired lease). The plugin's queue watcher asks this every couple of minutes and starts a headless `/run-queue` only when it is above zero. The route sits outside `/mcp`, so it checks the token itself: 401 for a missing, malformed, unknown or revoked token, 503 when the database does not answer, 429 after `WATCH_RATE_PER_MINUTE` calls (default 30) in a minute from one address (with `FORWARDED_ALLOW_IPS=*`, the last `X-Forwarded-For` entry, which Google's front end appends; the caller writes the first ones), `Cache-Control: no-store` always. A user's sign-in token is not accepted there. An unknown token costs one indexed read and no write; a known one records `last_used_at` at most once a minute.
 
 Tools that take `item` accept the `item_id` from an earlier result or a link.
+
+### Podcast feeds
+
+`platform = "podcast"` (`resolver/feed.py`). An episode is named by either link, matched without the network:
+
+- `<feed URL>#guid=<percent-encoded guid>`: the platform id is this link with the feed URL normalised (lower-case scheme and host, no default port). `list_feed_episodes` hands these out for the library page's episode picker.
+- the episode's audio file (any http(s) link whose path ends in `.mp3`, `.m4a`, `.aac`, `.ogg`, `.opus`, `.wav`, `.flac`, …): the platform id is that link, normalised the same way.
+
+Resolving an episode link reads the feed and stores the episode's title, the show as `creator`, `duration_seconds`, the channel `language`, `published_at`, the iTunes category, the feed URL as `creator_id` and the show's https page as `creator_url`. The item's `url` is the audio file when it is served over https (so `#t=<seconds>` opens the audio at a moment), else the episode's or show's https page. The audio link is not stored as an alias: items are shared by every user and anyone can publish a feed whose enclosure names another show's audio file, so an audio link and a feed pick of the same episode are two items. An audio link on its own gets only a `HEAD` request; its title comes from the user's own run. Neither ever downloads audio: transcripts, and speech-to-text with the user's own key, happen in the plugin's skill.
+
+Every fetch of a user-named link (`resolver/netguard.py`) is http or https only, without credentials; the host's addresses must all be public (no loopback, private, link-local, CGNAT, multicast, reserved, or IPv6 forms that embed one), and the request is pinned to the address that was checked, with the real host in `Host` and TLS SNI, so DNS rebinding cannot swap one in. Redirects are followed by hand, at most 5, each checked the same way. A feed is capped at 16 MB and 15 seconds, parsed item by item, and refused if it declares XML entities. RSS 2.0 only; Atom feeds are refused.
 
 States: `queued` → `processing` → `done`, or `failed`. A `processing` entry whose lease ran out is handed out again by `claim_next`, so a run that dies frees its job.
 
@@ -96,7 +108,7 @@ Needs Docker, the Supabase CLI and uv.
 cd server && uv run pytest
 ```
 
-Unit tests need nothing. Integration tests need the local stack and `server/.env`; they are skipped when the stack is not reachable. They start the server on a free port, sign two users in through the real OAuth flow, and replace YouTube with a stub.
+Unit tests need nothing. Integration tests need the local stack and `server/.env`; they are skipped when the stack is not reachable. They start the server on a free port, sign two users in through the real OAuth flow, and replace YouTube and podcast feed hosts (and their DNS) with stubs.
 
 ### Container
 

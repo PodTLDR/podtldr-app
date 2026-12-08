@@ -53,6 +53,9 @@ class ItemMetadata:
     thumbnail_url: str | None = None
     # Other (platform, platform_id) pairs that mean the same item.
     aliases: tuple[tuple[str, str], ...] = ()
+    # A better link to open than the one match() could build without the network
+    # (a podcast episode's audio file). Used only when the item is first stored.
+    canonical_url: str | None = None
 
 
 class ResolveError(Exception):
