@@ -317,6 +317,13 @@ _JWT_CODES = ("PGRST301", "PGRST302", "PGRST303")
 
 def _store_failure(e: StoreError) -> ToolError:
     """A tool error that says what went wrong and what the user can do next."""
+    if e.server_key_refused:
+        # The server's own keys were refused: a deploy problem, not the user's sign-in.
+        return ToolError(
+            "Pod TLDR's server could not sign in to its data store. Reconnecting will "
+            f"not fix this. Try again later, and email {SUPPORT_EMAIL} with the time "
+            "it happened."
+        )
     if e.status == 401 or (e.status == 403 and e.code in _JWT_CODES):
         return ToolError(
             "Your Pod TLDR sign-in has expired. Reconnect Pod TLDR (in Claude Code, "
