@@ -14,7 +14,8 @@ this file, so one command serves every platform. --lang and --stt pass through.
 
 --check only says whether this machine can fetch transcripts: it exits 3 in a
 Claude Code cloud session (CLAUDE_CODE_REMOTE is set), where YouTube blocks
-the requests, and 0 otherwise. It fetches nothing.
+the requests, and 0 otherwise. It fetches nothing. It also prints
+`stt: <provider>` when POD_TLDR_STT chooses podcasts' speech-to-text.
 
 Long transcripts are written to ~/.cache/pod-tldr/transcripts/, one fixed
 place, so a headless run can be allowed to read exactly that folder.
@@ -251,6 +252,14 @@ def check():
         )
         sys.exit(3)
     print(f"local: python {sys.version.split()[0]}")
+    # Which speech-to-text podcasts get by default, when one is chosen (POD_TLDR_STT).
+    # run-queue holds podcast claims longer when it is `local`.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from fetch_audio_transcript import stt_preference
+
+    pref = stt_preference()
+    if pref:
+        print(f"stt: {pref}")
     sys.exit(0)
 
 
@@ -268,7 +277,7 @@ def main():
     ap.add_argument("--lang", default=None, help="preferred languages, default en")
     ap.add_argument(
         "--stt",
-        choices=("auto", "groq", "dashscope"),
+        choices=("auto", "groq", "dashscope", "local"),
         default="auto",
         help="podcasts only: which speech-to-text service to use",
     )

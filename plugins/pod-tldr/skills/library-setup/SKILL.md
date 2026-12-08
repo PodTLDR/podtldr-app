@@ -265,7 +265,13 @@ Give the page link and say:
   computer with the user's own speech-to-text key (Groq for English, Alibaba
   DashScope for Chinese), read from `~/.config/pod-tldr/keys.env`; the
   plugin README says how to set it up. Without a key those episodes fail with
-  a message saying so.
+  a message saying so. Or, with no key at all, the line `POD_TLDR_STT=local`
+  in that file runs Whisper on this computer instead: free, but it needs
+  `uv`, downloads a speech model once (about 0.5 GB, or 1.6 GB with an
+  NVIDIA GPU) and is slower (about 10 minutes for a 1-hour episode on a
+  laptop CPU). Offer the command, and never ask the user to paste a key into
+  the chat:
+  `mkdir -p ~/.config/pod-tldr && printf 'POD_TLDR_STT=local\n' >> ~/.config/pod-tldr/keys.env && chmod 600 ~/.config/pod-tldr/keys.env`.
 - With the page open beside a Claude Code session (for example in the Claude
   desktop app), the queue's Summarize now button asks that session to run
   the queue right away, after claude.ai asks to confirm.

@@ -9,6 +9,8 @@ import json
 import os
 import re
 import sys
+import threading
+import types
 from pathlib import Path
 
 import pytest
@@ -94,7 +96,17 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.delenv("POD_TLDR_KEYS_FILE", raising=False)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    for name in (
+        "POD_TLDR_STT",
+        "POD_TLDR_LOCAL_MODEL",
+        "POD_TLDR_LOCAL_DEVICE",
+        fat.UV_RERUN_ENV,
+        "CLAUDE_CODE_REMOTE",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(fat.time, "sleep", lambda s: None)
+    # No test looks for a real GPU.
+    monkeypatch.setattr(fat, "_cuda_ready", lambda: False)
 
 
 def run(argv, capsys):
@@ -638,3 +650,294 @@ def test_long_audio_chunks_stop_at_the_deadline(net, capsys, monkeypatch):
     assert code == 1 and "took too long" in err
     # Each ffmpeg run gets only the time left, never the full 900 s.
     assert timeouts == [100, 70, 40, 10]
+
+
+# ------------------------------------------------------------------ local speech-to-text
+
+
+def write_keys(tmp_path, text):
+    path = tmp_path / "config" / "pod-tldr" / "keys.env"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    os.chmod(path, 0o600)
+
+
+def test_choose_stt_with_local(tmp_path, monkeypatch):
+    assert fat.choose_stt("local", "zh-cn") == "local"
+    assert fat.choose_stt("local", None) == "local"
+    # auto, with nothing chosen: as before.
+    assert fat.choose_stt("auto", "en") == "groq"
+    assert fat.choose_stt("auto", "zh-cn") == "dashscope"
+    # POD_TLDR_STT in the keys file makes auto local, Chinese included.
+    write_keys(tmp_path, "POD_TLDR_STT=local\n")
+    assert fat.choose_stt("auto", "en") == "local"
+    assert fat.choose_stt("auto", "zh-cn") == "local"
+    # An explicit --stt still wins over it.
+    assert fat.choose_stt("groq", "en") == "groq"
+    # The environment wins over the file; an unknown value is ignored.
+    monkeypatch.setenv("POD_TLDR_STT", "Groq")
+    assert fat.choose_stt("auto", "zh") == "groq"
+    monkeypatch.setenv("POD_TLDR_STT", "whisper")
+    assert fat.choose_stt("auto", "zh") == "dashscope"
+
+
+class FakeAudio:
+    """Stands in for decode_audio's 16 kHz array: a length, and slices that remember where they start."""
+
+    def __init__(self, seconds, start=0):
+        self.seconds, self.start = seconds, start
+
+    def __len__(self):
+        return int(self.seconds * 16000) - self.start
+
+    def __getitem__(self, sl):
+        return FakeAudio(self.seconds, self.start + (sl.start or 0))
+
+
+def fake_engine(monkeypatch, segments, seconds=120.0, on_segment=None, fail_on=None):
+    """Install a fake faster_whisper whose model 'hears' segments [(start, end, text)] of the episode."""
+    calls = {"models": [], "transcribe": [], "downloads": []}
+
+    class Model:
+        def __init__(self, path, device, compute_type, cpu_threads):
+            calls["models"].append((path, device, compute_type))
+            self.device = device
+
+        def transcribe(self, audio, **kw):
+            calls["transcribe"].append((audio.start / 16000, kw))
+            offset = audio.start / 16000
+
+            def gen():
+                if fail_on == self.device:
+                    raise RuntimeError("Library libcublas.so.12 is not found")
+                for start, end, text in segments:
+                    if start < offset:
+                        continue
+                    yield types.SimpleNamespace(
+                        start=start - offset, end=end - offset, text=text
+                    )
+                    if on_segment:
+                        on_segment()
+
+            return gen(), types.SimpleNamespace(language="en")
+
+    def download_model(name, local_files_only=False):
+        calls["downloads"].append((name, local_files_only))
+        return f"/models/{name}"
+
+    engine = types.SimpleNamespace(
+        WhisperModel=Model,
+        decode_audio=lambda path, sampling_rate: FakeAudio(seconds),
+        download_model=download_model,
+    )
+    monkeypatch.setitem(sys.modules, "faster_whisper", engine)
+    return calls
+
+
+SPOKEN = [(i * 10.0, i * 10.0 + 9.5, f" Sentence {i}.") for i in range(12)]
+
+
+def audio_routes():
+    downloads = []
+
+    def audio(url, data, headers):
+        downloads.append(url)
+        return 200, b"ID3" + b"\0" * 1000
+
+    return downloads, {
+        FEED_URL: (200, feed_xml()),
+        "https://cdn.example.com/ep1.mp3": audio,
+    }
+
+
+def test_local_speech_to_text_gives_timed_segments(net, capsys, monkeypatch, tmp_path):
+    calls = fake_engine(monkeypatch, SPOKEN)
+    downloads, routes = audio_routes()
+    fake = net(routes)
+    write_keys(tmp_path, "POD_TLDR_STT=local\n")  # auto picks it; no cloud key anywhere
+    code, out, err = run([FEED_URL + "#guid=ep-1"], capsys)
+    assert code in (0, None), err
+    assert "Transcript source: speech_to_text" in out
+    assert "Transcript from: faster-whisper small (local, CPU)" in out
+    assert "Transcript language: en" in out
+    lines = body_lines(out)
+    assert all(LINE.match(ln) for ln in lines)
+    assert lines[0] == "[00:00|0s] Sentence 0. Sentence 1. Sentence 2."
+    assert lines[-1].startswith("[01:30|90s] Sentence 9.")
+    # CPU defaults: the small model, int8; the feed's language is passed on.
+    assert calls["models"] == [("/models/small", "cpu", "int8")]
+    ((_, kw),) = calls["transcribe"]
+    assert kw["language"] == "en" and kw["vad_filter"] is True
+    assert downloads == ["https://cdn.example.com/ep1.mp3"]
+    (dl,) = [c for c in fake.calls if c["url"].endswith(".mp3")]
+    assert dl["deadline"] is not None
+    # Nothing is left behind once the episode is done.
+    assert os.listdir(tmp_path / ".cache" / "pod-tldr" / "stt") == []
+
+
+def test_local_model_and_device_can_be_chosen(net, capsys, monkeypatch, tmp_path):
+    calls = fake_engine(monkeypatch, SPOKEN)
+    net(audio_routes()[1])
+    monkeypatch.setattr(fat, "_cuda_ready", lambda: True)
+    code, out, _ = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code in (0, None)
+    assert calls["models"] == [("/models/large-v3-turbo", "cuda", "float16")]
+    assert "Transcript from: faster-whisper large-v3-turbo (local, CUDA)" in out
+    monkeypatch.setenv("POD_TLDR_LOCAL_MODEL", "base")
+    monkeypatch.setenv("POD_TLDR_LOCAL_DEVICE", "cpu")
+    code, out, _ = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert calls["models"][-1] == ("/models/base", "cpu", "int8")
+
+
+def test_a_gpu_that_fails_falls_back_to_the_cpu(net, capsys, monkeypatch):
+    calls = fake_engine(monkeypatch, SPOKEN, fail_on="cuda")
+    net(audio_routes()[1])
+    monkeypatch.setattr(fat, "_cuda_ready", lambda: True)
+    code, out, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code in (0, None), err
+    assert [m[1] for m in calls["models"]] == ["cuda", "cpu"]
+    assert "the GPU failed" in err and "POD_TLDR_LOCAL_DEVICE=cpu" in err
+    assert "(local, CPU)" in out
+
+
+def test_local_runs_in_rounds_and_carries_on(net, capsys, monkeypatch, tmp_path):
+    clock = Clock()
+    monkeypatch.setattr(fat.time, "monotonic", clock)
+    monkeypatch.setattr(fat, "LOCAL_BUDGET", 35)
+
+    def tick():
+        clock.now += 10  # each segment takes 10 s to hear
+
+    calls = fake_engine(monkeypatch, SPOKEN, on_segment=tick)
+    downloads, routes = audio_routes()
+    net(routes)
+    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+
+    code, out, err = run(argv, capsys)
+    assert code == 5 and out == ""
+    assert "not finished: transcribed 00:49 of 02:00" in err
+    assert "Run the same command again" in err
+
+    code, out, err = run(argv, capsys)
+    assert code == 5 and "Carrying on from 00:49" in err
+
+    code, out, err = run(argv, capsys)
+    assert code in (0, None), err
+    # Each round starts where the last saved segment ended; nothing is heard twice.
+    assert [round(c[0], 1) for c in calls["transcribe"]] == [0, 49.5, 99.5]
+    text = " ".join(body_lines(out))
+    assert text.count("Sentence 4.") == 1
+    assert re.findall(r"Sentence (\d+)", text) == [str(i) for i in range(12)]
+    # The audio was downloaded once, kept between rounds, and removed at the end.
+    assert len(downloads) == 1
+    assert os.listdir(tmp_path / ".cache" / "pod-tldr" / "stt") == []
+
+
+def test_a_model_download_that_runs_out_of_time_says_so(net, capsys, monkeypatch):
+    fake_engine(monkeypatch, SPOKEN)
+    release = threading.Event()
+    engine = sys.modules["faster_whisper"]
+
+    def slow_download(name, local_files_only=False):
+        if local_files_only:
+            raise FileNotFoundError("not cached")
+        release.wait(5)
+        return f"/models/{name}"
+
+    engine.download_model = slow_download
+    monkeypatch.setattr(fat, "LOCAL_BUDGET", 0.2)
+    net(audio_routes()[1])
+    try:
+        code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    finally:
+        release.set()
+    assert code == 5
+    assert "Downloading the small speech model (about 0.5 GB)" in err
+    assert "still downloading" in err and "run the same command again" in err
+
+
+def no_engine(monkeypatch):
+    # None in sys.modules makes `import faster_whisper` raise ImportError.
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)
+
+
+def test_missing_faster_whisper_without_uv_is_a_clear_failure(net, capsys, monkeypatch):
+    no_engine(monkeypatch)
+    monkeypatch.setattr(fat, "find_uv", lambda: None)
+    net(audio_routes()[1])
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code == 4
+    assert "needs the faster-whisper package" in err
+    assert "https://docs.astral.sh/uv/" in err and fat.LOCAL_PIN in err
+
+
+def test_missing_faster_whisper_reruns_under_uv(net, capsys, monkeypatch):
+    no_engine(monkeypatch)
+    monkeypatch.setattr(fat, "find_uv", lambda: "/opt/uv")
+    seen = {}
+
+    def fake_call(cmd, env):
+        seen.update(cmd=cmd, env=env)
+        return 0
+
+    monkeypatch.setattr(fat.subprocess, "call", fake_call)
+    net(audio_routes()[1])
+    monkeypatch.setenv("POD_TLDR_STT", "local")
+    code, _, _ = run([FEED_URL + "#guid=ep-1", "--lang", "en-us"], capsys)
+    assert code == 0
+    assert seen["cmd"][:4] == ["/opt/uv", "run", "--quiet", "--script"]
+    assert seen["cmd"][4].endswith("fetch_audio_transcript.py")
+    assert seen["cmd"][5:] == [
+        FEED_URL + "#guid=ep-1",
+        "--stt",
+        "local",
+        "--max-chars",
+        "25000",
+        "--lang",
+        "en-us",
+    ]
+    assert seen["env"][fat.UV_RERUN_ENV] == "1"
+
+
+def test_a_failed_uv_install_is_a_clear_failure(net, capsys, monkeypatch):
+    no_engine(monkeypatch)
+    monkeypatch.setattr(fat, "find_uv", lambda: "/opt/uv")
+    monkeypatch.setattr(fat.subprocess, "call", lambda cmd, env: 2)
+    net(audio_routes()[1])
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code == 4 and "uv could not install it" in err
+
+
+def test_under_uv_a_missing_faster_whisper_does_not_loop(net, capsys, monkeypatch):
+    no_engine(monkeypatch)
+    monkeypatch.setenv(fat.UV_RERUN_ENV, "1")
+    monkeypatch.setattr(
+        fat.subprocess, "call", lambda *a, **k: pytest.fail("must not rerun")
+    )
+    net(audio_routes()[1])
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code == 4 and "does not load" in err
+
+
+def test_no_key_message_mentions_local(net, capsys):
+    net({FEED_URL: (200, feed_xml())})
+    code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
+    assert code == 4 and "POD_TLDR_STT=local" in err
+
+
+def test_check_reports_local(monkeypatch, capsys):
+    monkeypatch.setenv("POD_TLDR_STT", "local")
+    with pytest.raises(SystemExit) as e:
+        ft.check()
+    assert e.value.code == 0
+    assert "stt: local" in capsys.readouterr().out
+
+
+def test_fetch_transcript_passes_stt_local_on(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(fat, "main", lambda argv: seen.setdefault("argv", argv))
+    monkeypatch.setattr(
+        sys, "argv", ["fetch_transcript.py", FEED_URL + "#guid=ep-1", "--stt", "local"]
+    )
+    ft.main()
+    assert seen["argv"][-2:] == ["--stt", "local"]
