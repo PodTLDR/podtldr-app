@@ -311,12 +311,32 @@ def client_key(request: Request, trust_any_proxy: bool) -> str:
     return request.client.host if request.client else "?"
 
 
+SUPPORT_EMAIL = "info@podtldr.app"
+_JWT_CODES = ("PGRST301", "PGRST302", "PGRST303")
+
+
 def _store_failure(e: StoreError) -> ToolError:
-    if e.status in (401, 403) and e.code in ("PGRST301", "PGRST302", "PGRST303"):
-        return ToolError("Your sign-in has expired. Sign in again and retry.")
-    if e.status == 503:
-        return ToolError("The data store did not answer. Try again in a moment.")
-    return ToolError("The data store refused this request.")
+    """A tool error that says what went wrong and what the user can do next."""
+    if e.status == 401 or (e.status == 403 and e.code in _JWT_CODES):
+        return ToolError(
+            "Your Pod TLDR sign-in has expired. Reconnect Pod TLDR (in Claude Code, "
+            "run /mcp and pick Pod TLDR; in claude.ai, open Settings, then "
+            "Connectors), then retry."
+        )
+    if e.status == 429:
+        return ToolError(
+            "Pod TLDR is getting too many requests. Wait a minute, then retry."
+        )
+    if e.status >= 500:
+        return ToolError(
+            "Pod TLDR's data store did not answer. Try again in a minute. If it "
+            f"keeps failing, email {SUPPORT_EMAIL}."
+        )
+    return ToolError(
+        f"Pod TLDR could not complete this request (error {e.status} "
+        f"{e.code or 'unknown'}). Retry once; if it fails again, email "
+        f"{SUPPORT_EMAIL} with this error and the time it happened."
+    )
 
 
 def create_server(

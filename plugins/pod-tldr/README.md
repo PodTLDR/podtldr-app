@@ -2,6 +2,25 @@
 
 Paste a YouTube URL or a podcast episode and get a bottom line, ranked key ideas and timestamped chapters (linked to the moment in the video or the audio), built from the transcript. Summaries and the queue are kept in your Pod TLDR library, which you can browse on your own library page in claude.ai.
 
+## What this plugin runs, sends and fetches
+
+**Runs on your computer**
+
+- **The transcript scripts** (`skills/summarize/scripts/fetch_transcript.py`, and `fetch_audio_transcript.py` for podcasts), when you summarize or run the queue in Claude Code. If `youtube-transcript-api` is missing and `uv` is on your PATH, the script reruns itself with `uv run --script`, which downloads `youtube-transcript-api==1.2.6` from PyPI into uv's cache.
+- **The queue watcher** (`watcher/pod_tldr_watch.py`), only if you turn it on in `/library-setup`. It installs a timer that runs every 2 minutes: a systemd user timer (`~/.config/systemd/user/pod-tldr-watch.timer`) on Linux, a LaunchAgent (`~/Library/LaunchAgents/app.podtldr.watch.plist`) on macOS, or a crontab line it prints for you to add. When links are waiting, the timer starts a headless `claude -p "/pod-tldr:run-queue"` run, limited by `--allowedTools` to the transcript script, the plugin's files, `~/.cache/pod-tldr/transcripts/` and the four queue tools. It changes no Claude Code settings. Remove it with `/library-setup` or `python3 ~/.local/state/pod-tldr/pod_tldr_watch.py uninstall`.
+
+**Sends**
+
+- **To `mcp.podtldr.app` (Pod TLDR's server):** the plugin's connector (`https://mcp.podtldr.app/mcp`) sends your links, the summaries Claude writes and your settings, after you sign in. If the watcher is on, it also sends `GET https://mcp.podtldr.app/watch/pending` every 2 minutes with this computer's device token (stored in `~/.config/pod-tldr/token`, readable only by you), and gets back only how many links are waiting.
+- **To a speech-to-text service you choose, only for podcasts without a transcript:** the episode's audio goes to Groq or Alibaba Cloud Model Studio with your own API key. Without a key, nothing is sent.
+
+**Fetches**
+
+- **From YouTube:** the video's transcript (captions), its title and channel (oEmbed), and its watch page for the channel ID and publish date.
+- **For podcasts:** the feed, its transcript file, or the episode's audio, from the podcast's own hosts.
+
+See the [privacy policy](https://mcp.podtldr.app/privacy) for what Pod TLDR keeps.
+
 ## Install
 
 ### In claude.ai or the Claude desktop app (recommended)
@@ -32,7 +51,7 @@ A plugin installed this way stays on this computer, and so does its sign-in: you
 Summarizing a video fetches its transcript on your own computer, because YouTube blocks cloud servers. So `/summarize` and `/run-queue` run in Claude Code (in a terminal, or the desktop app's Code tab). Chat on the web or your phone can browse your library and queue links on the library page. Fetching needs one of these:
 
 - [`uv`](https://docs.astral.sh/uv/) on your PATH (recommended). The script then installs `youtube-transcript-api` by itself on its first run.
-- `youtube-transcript-api` importable by `python3`: `python3 -m pip install --user youtube-transcript-api`. Some systems block this install; use uv there.
+- `youtube-transcript-api` importable by `python3`: `python3 -m pip install --user youtube-transcript-api==1.2.6`. Some systems block this install; use uv there.
 - `yt-dlp` on your PATH, as a fallback.
 
 ### Podcasts

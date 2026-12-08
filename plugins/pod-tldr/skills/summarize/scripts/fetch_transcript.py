@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.9"
-# dependencies = ["youtube-transcript-api"]
+# dependencies = ["youtube-transcript-api==1.2.6"]
 # ///
 """Fetch a YouTube video's transcript as timestamped text.
 
@@ -44,7 +44,7 @@ NO_BACKEND_MSG = (
     "error: no transcript backend installed. Do one of these, then retry:\n"
     "  - install uv (https://docs.astral.sh/uv/); the script then installs "
     "youtube-transcript-api by itself\n"
-    "  - python3 -m pip install --user youtube-transcript-api "
+    "  - python3 -m pip install --user youtube-transcript-api==1.2.6 "
     "(some systems block this; use uv there)\n"
     "  - put yt-dlp on PATH"
 )
