@@ -1,6 +1,6 @@
 ---
 name: summarize
-description: Summarize a YouTube video or a podcast episode from its link into a bottom line, key ideas and linked chapters, and save it to the user's Pod TLDR library. Use whenever the user pastes a YouTube link (youtube.com/watch, youtu.be, /shorts/, /live/, /embed/), a bare 11-character video ID, a podcast RSS feed URL, a podcast episode link (<feed URL>#guid=…) or an episode's audio file link (.mp3, .m4a, …) and wants a summary, highlights, takeaways, notes, or a TL;DR.
+description: Summarize a YouTube video or a podcast episode from its link into a bottom line, key ideas and linked chapters, and save it to the user's Pod TLDR library. Use whenever the user pastes a YouTube link (youtube.com/watch, youtu.be, /shorts/, /live/, /embed/), a bare 11-character video ID, a podcast RSS feed URL, a podcast episode link (<feed URL>#guid=…) an episode's audio file link (.mp3, .m4a, …) or an Apple Podcasts episode link (podcasts.apple.com/…?i=…) and wants a summary, highlights, takeaways, notes, or a TL;DR.
 ---
 
 # Video and podcast summary
@@ -47,6 +47,12 @@ plainly. Do not invent a summary from the title alone.
 A podcast episode is named by `<feed URL>#guid=<guid>` (the library page's
 episode picker and `list_feed_episodes` give these) or by its audio file link.
 Pass either to the same script.
+
+- **An Apple Podcasts episode link** (`podcasts.apple.com/…/id<show>?i=<episode>`):
+  call Pod TLDR's `resolve_link` with it first. Its `item.platform_id` is the
+  same episode in the show's public feed (an episode link or audio link); pass
+  that to the script. If the server says the audio is only available inside
+  Apple Podcasts, tell the user it cannot be summarized.
 
 - **A feed URL alone** makes the script list the latest episodes, each with
   its link, and exit with code 2. Show the list and ask which one; then run

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import secrets
 import socket
 import threading
@@ -68,8 +69,80 @@ def fake_feed(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, content=body.encode())
 
 
+# Every stubbed request, as "<host><path>", so a test can tell whether the server asked anyone.
+SEEN: list[str] = []
+NO_FEED_SHOW = "9"  # an Apple show id ending in 9 has no public feed
+
+
+def apple_tag(show: str) -> str:
+    """The fake feed behind Apple show <show>: feed_url(apple_tag(show))."""
+    return f"apple{show}"
+
+
+def fake_apple_lookup(request: httpx.Request) -> httpx.Response:
+    """Show <show>: episode <show>1 is <tag>-1 and <show>8 is not in the feed (audio link only).
+    Episode <show>2 (<tag>-2) is left out, as an episode older than the latest 200 is."""
+    show = request.url.params.get("id", "")
+    tag = apple_tag(show)
+    feed = {} if show.endswith(NO_FEED_SHOW) else {"feedUrl": feed_url(tag)}
+    common = {
+        "collectionId": int(show),
+        "collectionName": f"Apple name of {tag}",
+        **feed,
+    }
+    results = [
+        {"wrapperType": "track", "kind": "podcast", "trackId": int(show), **common},
+        {
+            "wrapperType": "podcastEpisode",
+            "trackId": int(show + "1"),
+            "trackName": f"Apple title of {tag}-1",
+            "episodeGuid": f"{tag}-1",
+            "episodeUrl": f"https://cdn.podcast.example/{tag}-1.mp3",
+            "artworkUrl600": f"https://is1-ssl.mzstatic.com/{tag}/600x600bb.jpg",
+            **common,
+        },
+        {
+            "wrapperType": "podcastEpisode",
+            "trackId": int(show + "8"),
+            "trackName": f"Apple title of {tag}-8",
+            "episodeGuid": f"{tag}-8",
+            "episodeUrl": f"https://cdn.podcast.example/{tag}-8.mp3",
+            "trackTimeMillis": 600000,
+            **common,
+        },
+    ]
+    return httpx.Response(200, json={"resultCount": len(results), "results": results})
+
+
+def fake_apple_page(request: httpx.Request) -> httpx.Response:
+    show = request.url.path.rsplit("/id", 1)[-1]
+    episode = request.url.params.get("i", "")
+    tag = apple_tag(show)
+    if episode != show + "2":
+        return httpx.Response(404)
+    offer = {"adamId": show, "title": f"Apple name of {tag}", "feedUrl": feed_url(tag)}
+    data = {
+        "contentId": episode,
+        "guid": f"{tag}-2",
+        "title": f"Apple title of {tag}-2",
+        "streamUrl": f"https://cdn.podcast.example/{tag}-2.mp3",
+        "showOffer": offer,
+    }
+    body = (
+        '<html><script type="application/json" id="serialized-server-data">'
+        + json.dumps({"data": [{"episodeOffer": data}]})
+        + "</script></html>"
+    )
+    return httpx.Response(200, content=body.encode())
+
+
 def fake_platforms(request: httpx.Request) -> httpx.Response:
     host = request.headers.get("host", "")
+    SEEN.append(host + request.url.path)
+    if host == "itunes.apple.com":
+        return fake_apple_lookup(request)
+    if host == "podcasts.apple.com":
+        return fake_apple_page(request)
     if host == FEED_HOST:
         return fake_feed(request)
     if host == "cdn.podcast.example":

@@ -87,20 +87,6 @@ def test_non_string_is_not_matched():
     "link,platform,pid,canon,media",
     [
         (
-            "https://podcasts.apple.com/us/podcast/some-show/id1200361736?i=1000671234567",
-            "apple_podcasts",
-            "1000671234567",
-            "https://podcasts.apple.com/podcast/id1200361736?i=1000671234567",
-            "audio",
-        ),
-        (
-            "https://podcasts.apple.com/cn/podcast/id1200361736?i=1000671234567&l=en",
-            "apple_podcasts",
-            "1000671234567",
-            "https://podcasts.apple.com/podcast/id1200361736?i=1000671234567",
-            "audio",
-        ),
-        (
             "https://www.xiaoyuzhoufm.com/episode/6500a1b2c3d4e5f601234567",
             "xiaoyuzhou",
             "6500a1b2c3d4e5f601234567",
@@ -152,7 +138,6 @@ def test_planned_platforms_match(link, platform, pid, canon, media):
 @pytest.mark.parametrize(
     "link",
     [
-        "https://podcasts.apple.com/us/podcast/some-show/id1200361736",  # a show, not an episode
         "https://www.xiaoyuzhoufm.com/podcast/6500a1b2c3d4e5f601234567",
         "https://www.xiaoyuzhoufm.com/episode/not-an-id",
         "https://www.bilibili.com/video/av170001",
@@ -165,8 +150,8 @@ def test_planned_platforms_reject(link):
     assert REG.match(link) is None, link
 
 
-def test_youtube_and_podcast_feeds_resolve():
-    assert REG.resolvable_platforms == ["youtube", "podcast"]
+def test_youtube_apple_and_podcast_feeds_resolve():
+    assert REG.resolvable_platforms == ["youtube", "apple_podcasts", "podcast"]
 
 
 def _http(handler):

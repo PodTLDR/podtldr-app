@@ -11,7 +11,7 @@ A remote MCP server that owns the queue and the library of summaries. It stores 
 | Tool | Changes data | What it does |
 |---|---|---|
 | `resolve_link` | no | Identify a link: platform, id, canonical URL, title, creator, and its state in your library. Saves nothing. An item that only other users added looks exactly like one nobody has added. |
-| `list_feed_episodes` | no | Read a podcast's RSS feed and list its episodes, newest first, each with the episode link to pass to `enqueue`. Saves nothing. |
+| `list_feed_episodes` | no | Read a podcast's RSS feed (or the feed behind an Apple Podcasts show link) and list its episodes, newest first, each with the episode link to pass to `enqueue`. Saves nothing. |
 | `enqueue` | yes | Add a link to your queue. A failed entry goes back to `queued`; this is the retry. Adding an item someone else already summarized still queues a run of your own. |
 | `list_queue` | no | Your entries that are `queued`, `processing` or `failed`, oldest first. |
 | `claim_next` | yes | Take your oldest waiting entry, with a lease. Returns `entry: null` when nothing waits. |
@@ -39,13 +39,23 @@ Tools that take `item` accept the `item_id` from an earlier result or a link.
 
 Resolving an episode link reads the feed and stores the episode's title, the show as `creator`, `duration_seconds`, the channel `language`, `published_at`, the iTunes category, the feed URL as `creator_id` and the show's https page as `creator_url`. The item's `url` is the audio file when it is served over https (so `#t=<seconds>` opens the audio at a moment), else the episode's or show's https page. The audio link is not stored as an alias: items are shared by every user and anyone can publish a feed whose enclosure names another show's audio file, so an audio link and a feed pick of the same episode are two items. An audio link on its own gets only a `HEAD` request; its title comes from the user's own run. Neither ever downloads audio: transcripts, and speech-to-text with the user's own key, happen in the plugin's skill.
 
+### Apple Podcasts
+
+`platform = "apple_podcasts"` (`resolver/apple.py`) matches `podcasts.apple.com/<cc>/podcast/<slug>/id<show>?i=<episode>`; the country code and slug may be missing and other query parameters (`&uo=4`) are ignored. The platform id is the episode id. An Apple link is never an item of its own: it is stored as that episode picked from its public feed, so the plugin needs nothing new and an episode added from Apple and from the feed is one item.
+
+1. The iTunes lookup by show id (`itunes.apple.com/lookup?id=<show>&entity=podcastEpisode&limit=200`, in the link's storefront) finds the episode by `trackId` and gives its `feedUrl`, `episodeGuid`, `episodeUrl` (audio) and `artworkUrl600`. It lists only the latest 200 episodes; a lookup by the episode id returns nothing.
+2. An older episode is read from its page's `serialized-server-data` JSON block (`guid`, the show's `feedUrl`, `streamUrl`). Only that block is read, and only as a fallback, since Apple can change the page.
+3. The feed is read by the feed provider and the item is `<feed URL>#guid=<guid>`. If the guid is not in the feed (some feeds list only their latest few episodes) or the feed cannot be read, the item is the episode's audio link, described from Apple's catalog. A show with no feed (Apple-only or subscriber-only audio) is refused: "This episode's audio is only available inside Apple Podcasts."
+
+`apple_podcasts:<episode id>` is stored as an alias of that item, so the next link to the episode resolves without asking Apple or the feed. This alias is safe where a feed's enclosure is not: the mapping comes from Apple's catalog, not from a feed a user named. The item's thumbnail is Apple's `artworkUrl600` (always https and 600×600), else the feed's cover. Apple's hosts are fixed, but they are fetched through `netguard` like any feed, with an 8-second deadline. `list_feed_episodes` also takes an Apple show link and reads the feed Apple lists for it.
+
 Every fetch of a user-named link (`resolver/netguard.py`) is http or https only, without credentials; the host's addresses must all be public (no loopback, private, link-local, CGNAT, multicast, reserved, or IPv6 forms that embed one), and the request is pinned to the address that was checked, with the real host in `Host` and TLS SNI, so DNS rebinding cannot swap one in. Redirects are followed by hand, at most 5, each checked the same way. A feed is capped at 16 MB and 15 seconds, parsed item by item, and refused if it declares XML entities. RSS 2.0 only; Atom feeds are refused.
 
 States: `queued` → `processing` → `done`, or `failed`. A `processing` entry whose lease ran out is handed out again by `claim_next`, so a run that dies frees its job.
 
 The stored summary: `bottomLine`, `rating` (`watch`, `skim`, `skip`), `verdict`, `flags[]`, `keyIdeas[{idea, detail}]`, `timeline[{time, topic}]`, `title`, `creator`, `durationSeconds`, `language` (of the item), `summaryLanguage` (of the summary text); tags written from the transcript, the same on every platform: `topics[]`, `format`, `level`, `shelfLife`, `people[{name, role}]`, `resources[{name, kind, time}]`, `quotes[{text, speaker, time}]`; and facts the run saw at the source: `creatorId`, `creatorUrl`, `publishedAt`, `transcriptSource`, `thumbnailUrl`. `list_library` filters on `topic` and `format`. Shared items also carry `creator_id`, `creator_url`, `published_at` and `source_category` when the server's own lookup finds them (for YouTube, oEmbed gives only `creator_url`). Text over the library page's limits is cut and the cut fields are reported in `truncated`.
 
-Thumbnails: `item.thumbnail_url` in `resolve_link`, `enqueue`, `list_queue`, `claim_next`, `save_summary`, `list_library` and `get_summary` is an https link to the item's thumbnail or cover art, or null. The server's own lookup sets it on the shared item: for YouTube it is `https://i.ytimg.com/vi/<id>/mqdefault.jpg`, built from the video id (so even a private video has one); other platforms will take it from their own metadata once they can be resolved. When the item has none, a `thumbnailUrl` the user's own run passed to `save_summary` fills the gap for that user only. Only `https://` addresses are kept, from a provider or from `save_summary`: any other scheme (`http:`, `data:`, `javascript:` …) means no thumbnail is stored, and the summary still saves. The check runs again on the way out, and the database refuses a non-https `items.thumbnail_url`. A plain `enqueue` of a known item does not ask the platform again; `enqueue` with `resummarize: true` does, and a fresh thumbnail replaces the stored one (a lookup that finds none leaves it as it was).
+Thumbnails: `item.thumbnail_url` in `resolve_link`, `enqueue`, `list_queue`, `claim_next`, `save_summary`, `list_library` and `get_summary` is an https link to the item's thumbnail or cover art, or null. The server's own lookup sets it on the shared item: for YouTube it is `https://i.ytimg.com/vi/<id>/mqdefault.jpg`, built from the video id (so even a private video has one); for an Apple Podcasts episode it is Apple's `artworkUrl600`; other platforms will take it from their own metadata once they can be resolved. When the item has none, a `thumbnailUrl` the user's own run passed to `save_summary` fills the gap for that user only. Only `https://` addresses are kept, from a provider or from `save_summary`: any other scheme (`http:`, `data:`, `javascript:` …) means no thumbnail is stored, and the summary still saves. The check runs again on the way out, and the database refuses a non-https `items.thumbnail_url`. A plain `enqueue` of a known item does not ask the platform again; `enqueue` with `resummarize: true` does, and a fresh thumbnail replaces the stored one (a lookup that finds none leaves it as it was).
 
 ## Every summary is your own
 
@@ -108,7 +118,7 @@ Needs Docker, the Supabase CLI and uv.
 cd server && uv run pytest
 ```
 
-Unit tests need nothing. Integration tests need the local stack and `server/.env`; they are skipped when the stack is not reachable. They start the server on a free port, sign two users in through the real OAuth flow, and replace YouTube and podcast feed hosts (and their DNS) with stubs.
+Unit tests need nothing. Integration tests need the local stack and `server/.env`; they are skipped when the stack is not reachable. They start the server on a free port, sign two users in through the real OAuth flow, and replace YouTube, podcast feed and Apple Podcasts hosts (and their DNS) with stubs.
 
 ### Container
 
@@ -187,7 +197,7 @@ server/
     app.py         tools, consent and health routes, sign-in
     store.py       database calls through PostgREST
     models.py      input and output shapes, summary normaliser
-    resolver/      link providers: youtube (full), planned platforms (matching only)
+    resolver/      link providers: youtube, podcast feeds, apple podcasts (through the feed), planned platforms (matching only)
     static/        consent page; supabase-js 2.120.0 and the Geist 5.3.0 fonts vendored from npm, not loaded from a CDN
   tests/unit/           resolver and validation
   tests/integration/    two users against the local stack
@@ -198,4 +208,13 @@ supabase/
 
 ### Adding a platform
 
-Write a provider with a pure `match(url)` that returns the platform id and canonical URL, and an async `resolve(match, http)` that returns title, creator and, where the platform gives them, duration, language, `thumbnail_url` (an https link to the cover art; the server drops any other scheme) and aliases. The planned providers in `resolver/planned.py` note where each platform's artwork comes from. Set `resolvable = True` and add it to `default_registry()`. Aliases are other platform-and-id pairs for the same item; the store points them at one record.
+Write a provider with a pure `match(url)` that returns the platform id and canonical URL, and an async `resolve(match, http)` that returns title, creator and, where the platform gives them, duration, language, `thumbnail_url` (an https link to the cover art; the server drops any other scheme) and aliases. The planned providers in `resolver/planned.py` note where each platform's artwork comes from. Set `resolvable = True` and add it to `default_registry()`. Aliases are other platform-and-id pairs for the same item; the store points them at one record. Store an alias only when its source can be trusted to name that item (a platform's own catalog, not a document anyone can publish).
+
+A platform whose links stand for an item on another platform (Apple Podcasts episodes are feed episodes) sets `stored_elsewhere = True` and returns that item's match in `ItemMetadata.stored_as`, with its own id among the aliases; see `resolver/apple.py`. `enqueue` stores the item under `stored_as`, and refuses the link when `resolve` cannot name one, rather than store an item the plugin cannot process. Fetch through `netguard.safe_fetch` with a short `deadline`, even for a fixed host, and raise `ItemNotFound` when the platform says there is no such item, `ResolveError` when it cannot be asked or the item cannot be used, with a message a user can read.
+
+| Platform | Provider | Resolves | Item stored as |
+|---|---|---|---|
+| YouTube | `youtube.py` | yes (oEmbed) | `youtube`, video id |
+| Podcast feed | `feed.py` | yes (the feed) | `podcast`, `<feed>#guid=<guid>` or the audio link |
+| Apple Podcasts | `apple.py` | yes (iTunes lookup, then the feed) | the feed episode, alias `apple_podcasts:<episode id>` |
+| Xiaoyuzhou, Bilibili, Spotify | `planned.py` | no, links are recognised only | — |

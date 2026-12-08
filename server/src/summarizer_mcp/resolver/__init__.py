@@ -1,3 +1,4 @@
+from .apple import ApplePodcastsProvider
 from .base import (
     ItemMetadata,
     ItemNotFound,
@@ -10,7 +11,6 @@ from .base import (
 from .feed import PodcastFeedProvider
 from .netguard import Resolver, system_resolve
 from .planned import (
-    ApplePodcastsProvider,
     BilibiliProvider,
     SpotifyProvider,
     XiaoyuzhouProvider,
@@ -20,15 +20,17 @@ from .youtube import YouTubeProvider
 
 def default_registry(resolve_host: Resolver = system_resolve) -> Registry:
     """resolve_host looks up host names for feed fetches; tests swap it for a stub."""
+    feeds = PodcastFeedProvider(resolve_host)
     return Registry(
         [
             YouTubeProvider(),
-            ApplePodcastsProvider(),
+            # Reads the feed through the same provider, so an Apple link becomes the feed's item.
+            ApplePodcastsProvider(feeds),
             XiaoyuzhouProvider(),
             BilibiliProvider(),
             SpotifyProvider(),
             # Last: it matches any audio file link and any link with #guid=.
-            PodcastFeedProvider(resolve_host),
+            feeds,
         ]
     )
 
@@ -42,6 +44,7 @@ __all__ = [
     "ResolveError",
     "default_registry",
     "parse_link",
+    "ApplePodcastsProvider",
     "PodcastFeedProvider",
     "YouTubeProvider",
 ]
