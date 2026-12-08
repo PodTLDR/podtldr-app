@@ -48,8 +48,14 @@ class ItemMetadata:
     published_at: str | None = None
     # The platform's own category or genre, as the platform words it.
     source_category: str | None = None
+    # An https link to the item's thumbnail or cover art. The server stores it only
+    # if it passes models.thumbnail_url (https, no other scheme); otherwise none.
+    thumbnail_url: str | None = None
     # Other (platform, platform_id) pairs that mean the same item.
     aliases: tuple[tuple[str, str], ...] = ()
+    # A better link to open than the one match() could build without the network
+    # (a podcast episode's audio file). Used only when the item is first stored.
+    canonical_url: str | None = None
 
 
 class ResolveError(Exception):

@@ -7,6 +7,7 @@ from summarizer_mcp.models import (
     SummaryInput,
     normalize_summary,
     one_line,
+    thumbnail_url,
 )
 
 GOOD = {
@@ -40,6 +41,7 @@ NO_TAGS = {
     "creatorUrl": None,
     "publishedAt": None,
     "transcriptSource": None,
+    "thumbnailUrl": None,
 }
 
 
@@ -398,3 +400,64 @@ def test_dropped_rows_do_not_report_cut_fields():
     s, cut = norm({"bottomLine": "b", "keyIdeas": ideas})
     assert len(s["keyIdeas"]) == 12
     assert cut == ["keyIdeas"]
+
+
+# ------------------------------------------------------------------ thumbnails
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg",
+        "https://is1-ssl.mzstatic.com/image/thumb/a/b/600x600bb.jpg",
+        "https://example.com:8443/cover.png?size=600#x",
+        "https://cdn.example.com",
+        "  https://example.com/a.jpg  ",
+    ],
+)
+def test_https_thumbnails_are_kept(value):
+    assert thumbnail_url(value) == value.strip()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "http://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg",
+        "HTTPS://example.com/a.jpg",
+        "data:image/png;base64,iVBORw0KGgo=",
+        "javascript:alert(1)",
+        "//example.com/a.jpg",
+        "ftp://example.com/a.jpg",
+        "https://",
+        "https://user:pass@example.com/a.jpg",
+        'https://example.com/a.jpg" onerror="alert(1)',
+        "https://example.com/<script>",
+        "https://example.com/a b.jpg",
+        "https://example.com/a\\b.jpg",
+        "https://example.com/" + "a" * 2048,
+        "",
+        None,
+        42,
+        ["https://example.com/a.jpg"],
+    ],
+)
+def test_other_thumbnails_are_dropped(value):
+    assert thumbnail_url(value) is None
+
+
+def test_summary_keeps_an_https_thumbnail():
+    s, cut = norm({"bottomLine": "b", "thumbnailUrl": "https://example.com/c.jpg"})
+    assert s["thumbnailUrl"] == "https://example.com/c.jpg" and cut == []
+
+
+@pytest.mark.parametrize(
+    "value", ["http://example.com/c.jpg", "data:image/png;base64,AAAA", "javascript:x"]
+)
+def test_summary_with_a_bad_thumbnail_still_saves_without_it(value):
+    s, _ = norm({"bottomLine": "b", "thumbnailUrl": value})
+    assert s["thumbnailUrl"] is None and s["bottomLine"] == "b"
+
+
+def test_stored_thumbnail_is_read_as_untrusted_data():
+    s, _ = normalize_summary({"bottomLine": "b", "thumbnailUrl": "javascript:alert(1)"})
+    assert s["thumbnailUrl"] is None

@@ -95,6 +95,14 @@ code { font-family: var(--font-mono); font-size: 0.86em; background: var(--accen
 .dup .t { font-weight: 600; line-height: 1.3; }
 .dup .m { font-size: 0.85rem; color: var(--muted); }
 
+.feed { margin-top: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.feed .fhead { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+.feed .fhead .t { font-weight: 600; line-height: 1.3; }
+.feed ul { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow-y: auto; }
+.feed li { display: flex; gap: 10px; align-items: center; padding: 8px 0; }
+.feed li + li { border-top: 1px solid var(--line); }
+.feed li .grow { flex: 1 1 200px; display: flex; flex-direction: column; gap: 2px; }
+.feed li .m { font-size: 0.85rem; color: var(--muted); }
 .paste { margin-top: 10px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .paste h3 { font-size: 1rem; }
 .paste .hint { font-size: 0.86rem; color: var(--muted); }
@@ -272,7 +280,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
       <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#5fd39c"/><circle cx="16" cy="16" r="13.6" fill="#2f7d5b"/><path d="M9.5 13h13" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/><path d="M9.5 19h7.5" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/></svg>
       <div>
         <h1 id="home-title">Pod TLDR</h1>
-        <p class="sub">Your video summaries</p>
+        <p class="sub">Your video and podcast summaries</p>
       </div>
     </div>
     <details class="menu" id="menu">
@@ -289,12 +297,13 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
   <div id="view-lib">
     <form class="addbar" id="add-form" novalidate>
       <div class="add">
-        <input type="url" id="link" placeholder="Paste a YouTube link" autocomplete="off" spellcheck="false" aria-label="Video link">
+        <input type="url" id="link" placeholder="Paste a YouTube link, or a podcast feed or episode" autocomplete="off" spellcheck="false" aria-label="Video, episode or podcast feed link">
         <button class="btn primary" type="submit" id="go">Summarize</button>
       </div>
       <p class="status" id="status" role="status" aria-live="polite"></p>
       <div class="notice conn" id="conn" role="status" hidden></div>
       <div class="card dup" id="dup" hidden></div>
+      <div class="card feed" id="feed" hidden aria-label="Episodes in this feed"></div>
       <div class="card paste" id="paste" hidden>
         <div class="row" style="justify-content:space-between">
           <h3>Paste the transcript</h3>
@@ -349,7 +358,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
       <button class="btn small ghost" type="button" id="back">← Library</button>
       <span class="ttl" id="dbar-title"></span>
       <button class="btn small" type="button" id="to-chapters" hidden>Chapters</button>
-      <a class="btn small primary" id="dbar-watch" target="_blank" rel="noopener">Watch</a>
+      <a class="btn small primary" id="dbar-watch" target="_blank" rel="noopener">Open</a>
     </div>
     <article class="detail" id="detail"></article>
   </div>
@@ -593,7 +602,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
       out.push(md ? "## Chapters" : "Chapters");
       s.timeline.forEach(function (r) {
         var sec = toSeconds(r.time);
-        if (md && sec !== null) out.push("- [" + r.time + "](" + v.url + "&t=" + sec + "s) " + r.topic);
+        if (md && sec !== null) out.push("- [" + r.time + "](" + timeUrl(v, sec) + ") " + r.topic);
         else out.push((r.time ? r.time + "  " : "- ") + r.topic);
       });
     }
@@ -643,14 +652,23 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     var key = v.source || v.title || v.videoId, hue = hashHue(key);
     return h("span", { class: "thumb" + (size ? " " + size : ""), "aria-hidden": "true",
       style: "background:linear-gradient(135deg,hsl(" + hue + " 45% 36%),hsl(" + ((hue + 40) % 360) + " 50% 24%))" },
-      initials(v.source || v.title) || "\u25b6", thumb(v.videoId, size === "full"));
+      initials(v.source || v.title) || "\u25b6", thumb(v, size === "full"));
   }
 
-  // YouTube serves every video's thumbnail at a fixed address built from its ID; mqdefault is 16:9.
-  function thumb(id, large) {
-    if (!/^[\w-]{11}$/.test(id || "")) return null;
-    return h("img", { src: "https://i.ytimg.com/vi/" + id + "/" + (large ? "hqdefault" : "mqdefault") + ".jpg", alt: "", loading: "lazy",
+  // YouTube serves every video's thumbnail at an address built from its ID: mqdefault (320px, 16:9)
+  // and hqdefault (480px). Large tiles (grid cards, the summary's poster) take hqdefault from the ID;
+  // otherwise the server's thumbnail_url (any platform) first, then mqdefault, else the drawn tile.
+  function thumb(v, large) {
+    var yt = /^[\w-]{11}$/.test(v.videoId || "") ? "https://i.ytimg.com/vi/" + v.videoId + "/" : "";
+    var src = large && yt ? yt + "hqdefault.jpg" : thumbUrl(v.thumbUrl) || (yt && yt + "mqdefault.jpg");
+    if (!src) return null;
+    return h("img", { src: src, alt: "", loading: "lazy",
       decoding: "async", referrerpolicy: "no-referrer", onerror: function () { this.remove(); } });
+  }
+
+  // It goes into <img src>: only an https:// address, never http:, data: or javascript:.
+  function thumbUrl(u) {
+    return typeof u === "string" && u.length <= 2048 && /^https:\/\/[^\s"'<>\\]+$/.test(u) ? u : "";
   }
 
   function badge(r, lg) { return r ? h("span", { class: "badge " + r + (lg ? " lg" : ""), text: RATINGS[r] }) : null; }
@@ -728,12 +746,34 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
 
   function watchUrl(id) { return "https://www.youtube.com/watch?v=" + id; }
 
+  // Where an item opens, in the platform's own words. A podcast feed has no platform of its own:
+  // its link is the episode's audio file (or its page), so it says what it does.
+  var PLATFORMS = { youtube: "YouTube", apple_podcasts: "Apple Podcasts", spotify: "Spotify", xiaoyuzhou: "Xiaoyuzhou", bilibili: "Bilibili" };
+  function openLabel(v) { return PLATFORMS[v.platform] ? "Open on " + PLATFORMS[v.platform] : "Play the episode"; }
+  function noun(v) { return v && v.kind === "audio" ? "episode" : "video"; }
+  // A link to a moment: YouTube takes &t=, an audio file takes a media fragment, #t=.
+  function timeUrl(v, sec) {
+    if (v.platform === "youtube") return v.url + "&t=" + sec + "s";
+    return v.url.split("#")[0] + "#t=" + sec;
+  }
+  function httpsUrl(u) { return typeof u === "string" && /^https:\/\/[^\s]+$/.test(u) && u.length <= 2048 ? u : ""; }
+  // What enqueue takes to name the item again: a YouTube link, or the podcast's own id (an episode link or audio link).
+  function itemLink(it) { return it.platform === "youtube" ? watchUrl(it.platform_id) : str(it.platform_id, 2048); }
+  var EPISODE_RE = /#guid=|\.(mp3|m4a|m4b|aac|ogg|oga|opus|wav|flac|mp4)(\?|#|$)/i;
+
+  // videoId is the page's key for an item: the YouTube video ID, or the server's item_id for anything else.
   function fromLibrary(r) {
     var it = r && r.item;
-    if (!it || typeof it !== "object" || it.platform !== "youtube" || !ID_RE.test(it.platform_id || "")) return null;
+    if (!it || typeof it !== "object") return null;
+    var yt = it.platform === "youtube" && ID_RE.test(it.platform_id || "");
+    var key = yt ? it.platform_id : /^[0-9a-f-]{36}$/.test(it.item_id || "") ? it.item_id : "";
+    var url = yt ? watchUrl(it.platform_id) : httpsUrl(it.url);
+    if (!key || !url || (!yt && it.platform === "youtube")) return null;
+    var kind = it.media_type === "audio" ? "audio" : "video";
     return {
-      itemId: str(it.item_id, 64), videoId: it.platform_id, url: watchUrl(it.platform_id),
-      title: str(it.title, 160) || "Untitled video", source: str(it.creator, 160),
+      itemId: str(it.item_id, 64), videoId: key, url: url, platform: str(it.platform, 32), kind: kind, link: itemLink(it),
+      thumbUrl: thumbUrl(it.thumbnail_url),
+      title: str(it.title, 160) || (kind === "audio" ? "Untitled episode" : "Untitled video"), source: str(it.creator, 160),
       createdAt: str(r.summarized_at, 40), rating: RATINGS[r.rating] ? r.rating : "",
       bottomLine: str(r.bottom_line, 1800),
       format: pick(r.format, FORMATS), topics: topicList(r.topics),
@@ -745,8 +785,11 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     var it = e && e.item;
     if (!it || typeof it !== "object") return null;
     var yt = it.platform === "youtube" && ID_RE.test(it.platform_id || "");
+    var pod = it.platform === "podcast";
     return {
-      itemId: str(it.item_id, 64), videoId: yt ? it.platform_id : "", url: yt ? watchUrl(it.platform_id) : "",
+      itemId: str(it.item_id, 64), videoId: yt ? it.platform_id : "", url: yt ? watchUrl(it.platform_id) : pod ? httpsUrl(it.url) : "",
+      link: yt || pod ? itemLink(it) : "", kind: it.media_type === "audio" ? "audio" : "video",
+      thumbUrl: thumbUrl(it.thumbnail_url),
       status: ["processing", "failed"].indexOf(e.state) >= 0 ? e.state : "queued",
       requestedAt: str(e.requested_at, 40), title: str(it.title, 160) || (yt ? "" : str(it.platform_id, 160)),
       error: str(e.error, 300), stalled: e.lease_expired === true, hasSummary: e.has_summary === true
@@ -951,11 +994,18 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     already_processing: "That link is being summarized right now."
   };
 
-  async function enqueue(id, again) {
-    if (!mcp || state.conn) { setStatus("Links can't be queued until Pod TLDR is connected. Paste the transcript instead.", true); openPaste(id); return; }
+  function enqueue(id, again) { return enqueueLink(watchUrl(id), again, id); }
+
+  // Resolves true once the server has the link queued (or already has it), false otherwise.
+  async function enqueueLink(link, again, id) {
+    if (!mcp || state.conn) {
+      if (id) { setStatus("Links can't be queued until Pod TLDR is connected. Paste the transcript instead.", true); openPaste(id); }
+      else setStatus("Links can't be queued until Pod TLDR is connected.", true);
+      return false;
+    }
     $("go").disabled = true;
     try {
-      var input = { link: watchUrl(id), origin: "page" };
+      var input = { link: link, origin: "page" };
       if (again) input.resummarize = true;
       var p = await call("enqueue", input) || {};
       linkEl.value = "";
@@ -963,15 +1013,59 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
       refresh("list_queue");
       if (p.outcome === "already_done") {
         refresh("list_library");
-        setStatus("That video is already summarized.");
+        setStatus("That " + (id ? "video" : "episode") + " is already summarized.");
       } else setStatus(OUTCOME[p.outcome] || OUTCOME.queued);
+      return true;
     } catch (e) {
       setStatus(errorText(e, "The link couldn't be added. Try again."), true);
+      return false;
     } finally { $("go").disabled = false; }
   }
 
+  // A link that is neither YouTube nor an episode: read it as a podcast feed and offer its episodes.
+  async function openFeed(link) {
+    var box = $("feed");
+    if (!mcp || state.conn) { setStatus("Podcast feeds can be read once Pod TLDR is connected.", true); return; }
+    $("go").disabled = true;
+    setStatus("Reading the podcast feed…");
+    try {
+      var p = await call("list_feed_episodes", { feed: link, limit: 100 }) || {};
+      var eps = (Array.isArray(p.episodes) ? p.episodes : []).filter(function (e) { return e && typeof e.link === "string"; });
+      setStatus(eps.length ? "" : "That feed has no episodes.", !eps.length);
+      if (!eps.length) { box.hidden = true; return; }
+      box.hidden = false;
+      box.replaceChildren(
+        h("div", { class: "fhead" },
+          h("span", { class: "t", text: str(p.title, 160) || "Podcast feed" }),
+          h("span", { class: "foot", text: "Pick an episode · " + (p.total || eps.length) + " in the feed" }),
+          h("button", { class: "btn small ghost", type: "button", text: "Close", onclick: function () { box.hidden = true; } })),
+        h("ul", null, eps.map(function (e) {
+          var meta = [e.published_at ? fmtPublished(str(e.published_at, 40)) : "", e.duration_seconds > 0 ? clock(e.duration_seconds) : "",
+            e.has_transcript ? "transcript in the feed" : ""].filter(Boolean).join(" · ");
+          var b = h("button", { class: "btn small primary", type: "button", text: "Summarize" });
+          b.addEventListener("click", function () {
+            b.disabled = true;
+            enqueueLink(e.link, false, null).then(function (ok) {
+              if (ok) b.textContent = "Added";
+              else b.disabled = false; // not queued: leave it ready to try again
+            });
+          });
+          return h("li", null, h("span", { class: "grow" }, h("span", { class: "clamp2", text: str(e.title, 300) || "Untitled episode" }),
+            meta ? h("span", { class: "m", text: meta }) : null), b);
+        })));
+    } catch (err) {
+      box.hidden = true;
+      setStatus(errorText(err, "That link isn't a YouTube video, a podcast episode or a podcast feed Pod TLDR can read."), true);
+    } finally { $("go").disabled = false; }
+  }
+
+  function clock(sec) {
+    var hh = Math.floor(sec / 3600), mm = Math.floor((sec % 3600) / 60), ss = Math.floor(sec % 60);
+    return (hh ? hh + ":" + String(mm).padStart(2, "0") : mm) + ":" + String(ss).padStart(2, "0");
+  }
+
   async function retry(q) {
-    try { await call("enqueue", { link: q.url, origin: "page" }); refresh("list_queue"); toast("Queued again. /run-queue picks it up on its next run."); }
+    try { await call("enqueue", { link: q.link || q.url, origin: "page" }); refresh("list_queue"); toast("Queued again. /run-queue picks it up on its next run."); }
     catch (e) { toast(errorText(e, "Couldn't retry. Try again.")); }
   }
 
@@ -1152,10 +1246,12 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     $("queue-hint").hidden = !items.some(function (q) { return q.status === "queued"; });
     box.replaceChildren.apply(box, items.map(function (q) {
       var failed = q.status === "failed", working = q.status === "processing" && !q.stalled;
-      var label = q.title || (q.videoId ? "youtube.com/watch?v=" + q.videoId : "A link Pod TLDR can't summarize yet");
+      var label = q.title || (q.videoId ? "youtube.com/watch?v=" + q.videoId : q.link ? (q.kind === "audio" ? "Podcast episode" : "Queued link") : "A link Pod TLDR can't summarize yet");
       var line;
       if (failed) line = h("p", { class: "qstate failed" }, h("span", { class: "ring bad", "aria-hidden": "true", text: "!" }), "Couldn't summarize: " + (q.error || "no reason was given"));
-      else if (working) line = h("p", { class: "qstate" }, h("span", { class: "ring now", "aria-hidden": "true" }), "Summarizing now");
+      // Audio may need speech-to-text first, which takes minutes, not seconds.
+      else if (working) line = h("p", { class: "qstate" }, h("span", { class: "ring now", "aria-hidden": "true" }),
+        q.kind === "audio" ? "Transcribing audio · this can take a few minutes" : "Summarizing now");
       else line = h("p", { class: "qstate" }, h("span", { class: "ring", "aria-hidden": "true" }),
         [q.stalled ? "Stalled; the next /run-queue run picks it up again" : "Waiting", addedText(q.requestedAt)].filter(Boolean).join(" · "));
       var remove = !working ? (state.confirmRemove === q.itemId ?
@@ -1163,14 +1259,14 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
         h("button", { class: "btn small" + (failed ? " ghost danger" : ""), type: "button", text: q.hasSummary ? "Remove…" : "Remove", onclick: function () { removeQueued(q); } })) : null;
       return h("li", { class: "qrow" },
         h("div", { class: "qmain" },
-          tile({ title: q.title, videoId: q.videoId || "?", source: "" }, "sm"),
+          tile({ title: q.title, videoId: q.videoId || "?", thumbUrl: q.thumbUrl, source: "" }, "sm"),
           h("div", { class: "qbody" },
             q.url ? h("a", { class: "qtitle clamp1", href: q.url, target: "_blank", rel: "noopener", style: "color:inherit;text-decoration:none", text: label })
               : h("span", { class: "qtitle clamp1", text: label }),
             line)),
         h("div", { class: "qacts" },
           failed && q.videoId ? h("button", { class: "btn small", type: "button", text: "Paste transcript", onclick: function () { openPaste(q.videoId, q.title); } }) : null,
-          failed && q.url ? h("button", { class: "btn small", type: "button", text: "Retry", onclick: function () { retry(q); } }) : null,
+          failed && (q.link || q.url) ? h("button", { class: "btn small", type: "button", text: "Retry", onclick: function () { retry(q); } }) : null,
           remove));
     }));
   }
@@ -1263,7 +1359,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     if (!state.loaded) msg = "Loading your summaries…";
     else if (tv && tv.loading && !list.length) msg = "Loading summaries tagged “" + tv.topic + "”…";
     else if (state.conn || !mcp) msg = all.length ? "" : "Your library shows here once Pod TLDR is connected.";
-    else if (!all.length) msg = "Nothing here yet. Paste a video link above, then run /run-queue in Claude Code on your computer.";
+    else if (!all.length) msg = "Nothing here yet. Paste a video link or a podcast feed above, then run /run-queue in Claude Code on your computer.";
     else if (!list.length && state.tab === "new" && base.length) msg = "Nothing new. Everything here has been opened.";
     else if (!list.length) msg = "No summaries match" + (cursor ? " among the ones loaded. Load more, or clear the search or filters." : ". Clear the search or filters.");
     note.textContent = msg;
@@ -1287,7 +1383,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
 
   async function redo(v) {
     try {
-      var p = await call("enqueue", { link: v.url, origin: "page", resummarize: true }) || {};
+      var p = await call("enqueue", { link: v.link || v.url, origin: "page", resummarize: true }) || {};
       refresh("list_queue");
       toast(OUTCOME[p.outcome] || OUTCOME.requeued, null, null, 6000);
     } catch (e) { toast(errorText(e, "Couldn't queue it again. Try again.")); }
@@ -1321,7 +1417,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     var published = v.publishedAt || (fs && fs.publishedAt) || "";
     function at(time) {
       var sec = toSeconds(time);
-      return sec === null ? null : h("a", { href: v.url + "&t=" + sec + "s", target: "_blank", rel: "noopener", text: time });
+      return sec === null ? null : h("a", { href: timeUrl(v, sec), target: "_blank", rel: "noopener", text: time });
     }
     function sec(title, body, id) { return h("section", { class: "dsec", id: id || null }, h("h3", { text: title }), body); }
 
@@ -1329,7 +1425,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
       published ? "Published " + fmtPublished(published) : "", v.createdAt ? "Summarized " + fmtDate(v.createdAt) : "",
       fs && fs.summaryLanguage ? langName(fs.summaryLanguage) : ""].filter(Boolean).join(" · ");
 
-    var info = full ? [["Channel", v.source], ["Format", FORMATS[fs.format]], ["Level", LEVELS[fs.level]],
+    var info = full ? [[v.kind === "audio" ? "Show" : "Channel", v.source], ["Format", FORMATS[fs.format]], ["Level", LEVELS[fs.level]],
       ["Shelf life", SHELF[fs.shelfLife]], ["Published", published ? fmtPublished(published) : ""],
       ["Summarized", v.createdAt ? fmtDate(v.createdAt) : ""], ["Rating", RATINGS[rating]],
       ["Summary language", fs.summaryLanguage ? langName(fs.summaryLanguage) : ""],
@@ -1347,7 +1443,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     $("to-chapters").hidden = !(fs && fs.timeline.length);
     box.replaceChildren.apply(box, [
       h("header", { class: "hero" },
-        h("a", { class: "poster", href: v.url, target: "_blank", rel: "noopener", "aria-label": "Watch on YouTube" },
+        h("a", { class: "poster", href: v.url, target: "_blank", rel: "noopener", "aria-label": openLabel(v) },
           tile(v, "full"),
           h("span", { class: "play", "aria-hidden": "true" }, (function () {
             var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -1360,7 +1456,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
           h("h2", { text: v.title }),
           meta ? h("p", { class: "meta", text: meta }) : null,
           h("div", { class: "row" },
-            h("a", { class: "btn primary", href: v.url, target: "_blank", rel: "noopener", text: "Watch on YouTube" }),
+            h("a", { class: "btn primary", href: v.url, target: "_blank", rel: "noopener", text: openLabel(v) }),
             copyBtn("Copy as text", false), copyBtn("Copy as Markdown", true)))),
       v.unsaved ? h("div", { class: "notice", text: "This summary couldn't be saved to your library. Copy it if you want to keep it." }) : null,
       h("section", { class: "bl" },
@@ -1380,7 +1476,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
       }))) : null,
       fs && fs.timeline.length ? sec("Chapters", h("ol", { class: "timeline" }, fs.timeline.map(function (r) {
         var t = toSeconds(r.time);
-        return h("li", null, h("span", { class: "t" }, t === null ? "" : h("a", { href: v.url + "&t=" + t + "s", target: "_blank", rel: "noopener", text: r.time, title: "Watch from " + r.time })),
+        return h("li", null, h("span", { class: "t" }, t === null ? "" : h("a", { href: timeUrl(v, t), target: "_blank", rel: "noopener", text: r.time, title: (v.kind === "audio" ? "Listen from " : "Watch from ") + r.time })),
           h("span", { text: r.topic }));
       })), "chapters") : null,
       fs && fs.people.length ? sec("People", h("ul", { class: "refs" }, fs.people.map(function (r) {
@@ -1430,6 +1526,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
       markSeen(v);
       $("dbar-title").textContent = v.title;
       $("dbar-watch").href = v.url;
+      $("dbar-watch").textContent = v.platform === "youtube" ? "Watch" : "Open";
       $("view-lib").hidden = true; $("view-detail").hidden = false;
       document.title = v.title + " · Summary";
     } else {
@@ -1532,14 +1629,21 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
   $("add-form").addEventListener("submit", function (e) {
     e.preventDefault();
     if (!$("paste").hidden && transcriptEl.value.trim()) { summarizePasted(); return; }
-    var id = parseVideoId(linkEl.value);
-    if (!id) { setStatus(linkEl.value.trim() ? "Pod TLDR can't summarize that link yet. YouTube links work today." : "Paste a video link first.", true); linkEl.focus(); return; }
+    var id = parseVideoId(linkEl.value), raw = linkEl.value.trim();
+    if (!id) {
+      if (!raw) { setStatus("Paste a video link, a podcast episode or a podcast feed first.", true); linkEl.focus(); return; }
+      // A podcast episode (an episode link with #guid=, or its audio file) is queued as it is;
+      // any other link is read as a podcast feed, to pick an episode from.
+      if (EPISODE_RE.test(raw)) { $("feed").hidden = true; enqueueLink(raw, false, null); }
+      else openFeed(raw);
+      return;
+    }
     var v = findVideo(id);
     if (v) { linkEl.value = ""; renderDup(); openVideo(id); return; }
     if (queued(id)) { setStatus("That link is already in progress."); return; }
     enqueue(id, false);
   });
-  linkEl.addEventListener("input", function () { renderDup(); if (statusEl.classList.contains("error")) setStatus(""); });
+  linkEl.addEventListener("input", function () { renderDup(); $("feed").hidden = true; if (statusEl.classList.contains("error")) setStatus(""); });
   transcriptEl.addEventListener("input", updateSize);
   $("paste-go").addEventListener("click", summarizePasted);
   $("paste-close").addEventListener("click", function () { $("paste").hidden = true; });

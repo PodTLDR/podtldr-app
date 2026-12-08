@@ -4,7 +4,8 @@ Needs `supabase start` (repo root) and server/.env. Each test user goes through
 the same chain a real MCP client does: dynamic client registration,
 authorization code with PKCE, consent, token. Only the browser is replaced:
 the test calls the Auth endpoints the consent page calls. YouTube is replaced
-by a stub so the tests need no internet.
+by a stub so the tests need no internet, and so are podcast feeds: host names
+resolve to a stub public address, and the stub answers by Host header.
 """
 
 from __future__ import annotations
@@ -15,6 +16,8 @@ import secrets
 import socket
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlparse
 
@@ -26,9 +29,52 @@ from fastmcp.client.transports import StreamableHttpTransport
 
 from summarizer_mcp.app import create_asgi
 from summarizer_mcp.config import Settings
+from summarizer_mcp.resolver import default_registry
 
 REDIRECT = "http://127.0.0.1:33418/callback"
 MISSING_ID = "missing0001"
+# A documentation-range address passes nowhere real; the mock transport answers it.
+FEED_IP = "93.184.215.14"
+FEED_HOST = "feeds.podcast.example"
+PRIVATE_HOST = "intranet.podcast.example"
+
+
+async def fake_dns(host: str, port: int) -> list[str]:
+    return ["10.0.0.9"] if host == PRIVATE_HOST else [FEED_IP]
+
+
+def feed_url(tag: str) -> str:
+    return f"https://{FEED_HOST}/{tag}.xml"
+
+
+def fake_feed(request: httpx.Request) -> httpx.Response:
+    """/<tag>.xml: a show with two English episodes, <tag>-1 (older) and <tag>-2 (newer, with a transcript)."""
+    tag = request.url.path.strip("/").removesuffix(".xml")
+    if tag.startswith("missing"):
+        return httpx.Response(404)
+    body = f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"
+     xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
+<title>Show {tag}</title><link>https://show.podcast.example/{tag}</link><language>en</language>
+<itunes:category text="Technology"/>
+<item><title>Episode one of {tag}</title><guid>{tag}-1</guid>
+  <pubDate>Mon, 01 Dec 2025 10:00:00 GMT</pubDate><itunes:duration>45:00</itunes:duration>
+  <enclosure url="https://cdn.podcast.example/{tag}-1.mp3" type="audio/mpeg" length="1"/></item>
+<item><title>Episode two of {tag}</title><guid>{tag}-2</guid>
+  <pubDate>Tue, 02 Dec 2025 10:00:00 GMT</pubDate><itunes:duration>3600</itunes:duration>
+  <enclosure url="https://cdn.podcast.example/{tag}-2.mp3" type="audio/mpeg" length="1"/>
+  <podcast:transcript url="https://show.podcast.example/{tag}-2.srt" type="application/x-subrip"/></item>
+</channel></rss>"""
+    return httpx.Response(200, content=body.encode())
+
+
+def fake_platforms(request: httpx.Request) -> httpx.Response:
+    host = request.headers.get("host", "")
+    if host == FEED_HOST:
+        return fake_feed(request)
+    if host == "cdn.podcast.example":
+        return httpx.Response(200, headers={"content-type": "audio/mpeg"})
+    return fake_youtube(request)
 
 
 def fake_youtube(request: httpx.Request) -> httpx.Response:
@@ -38,6 +84,8 @@ def fake_youtube(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404, text="Not Found")
     if video_id.startswith("private"):
         return httpx.Response(401, text="Unauthorized")
+    if video_id.startswith("down"):
+        return httpx.Response(503, text="Unavailable")
     if video_id.startswith("hostile"):
         return httpx.Response(
             200,
@@ -72,9 +120,7 @@ def settings() -> Settings:
         pytest.skip(
             f"local Supabase stack is not reachable at {base.supabase_url}: {e}"
         )
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
+    port = free_port()
     return base.model_copy(
         update={
             "port": port,
@@ -86,9 +132,20 @@ def settings() -> Settings:
     )
 
 
-@pytest.fixture(scope="session")
-def server(settings: Settings):
-    app = create_asgi(settings, lookup_transport=httpx.MockTransport(fake_youtube))
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@contextmanager
+def serve(settings: Settings) -> Iterator[None]:
+    """Run the server on 127.0.0.1:settings.port until the block ends."""
+    app = create_asgi(
+        settings,
+        registry=default_registry(fake_dns),
+        lookup_transport=httpx.MockTransport(fake_platforms),
+    )
     srv = uvicorn.Server(
         uvicorn.Config(app, host="127.0.0.1", port=settings.port, log_level="warning")
     )
@@ -99,9 +156,17 @@ def server(settings: Settings):
         if time.time() > deadline:
             raise RuntimeError("server did not start")
         time.sleep(0.05)
-    yield settings.public_base_url
-    srv.should_exit = True
-    thread.join(timeout=10)
+    try:
+        yield
+    finally:
+        srv.should_exit = True
+        thread.join(timeout=10)
+
+
+@pytest.fixture(scope="session")
+def server(settings: Settings):
+    with serve(settings):
+        yield settings.public_base_url
 
 
 @dataclass

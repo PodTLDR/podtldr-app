@@ -1,17 +1,18 @@
 ---
 name: summarize
-description: Summarize a video from its link (YouTube today) into a bottom line, key ideas and linked chapters, and save it to the user's Pod TLDR library. Use whenever the user pastes a YouTube link (youtube.com/watch, youtu.be, /shorts/, /live/, /embed/) or a bare 11-character video ID and wants a summary, highlights, takeaways, notes, or a TL;DR of the video.
+description: Summarize a YouTube video or a podcast episode from its link into a bottom line, key ideas and linked chapters, and save it to the user's Pod TLDR library. Use whenever the user pastes a YouTube link (youtube.com/watch, youtu.be, /shorts/, /live/, /embed/), a bare 11-character video ID, a podcast RSS feed URL, a podcast episode link (<feed URL>#guid=…) or an episode's audio file link (.mp3, .m4a, …) and wants a summary, highlights, takeaways, notes, or a TL;DR.
 ---
 
-# YouTube video summary
+# Video and podcast summary
 
-Summarize the video the user gave, in the arguments ($ARGUMENTS) or in their
-message. If they gave no link or video ID, ask for one.
+Summarize the video or podcast episode the user gave, in the arguments
+($ARGUMENTS) or in their message. If they gave no link, ask for one.
 
 ## 1. Get the transcript
 
 Transcripts are always fetched here, on the user's machine. Run the bundled
-script (it handles every YouTube URL form and bare IDs):
+script (it handles every YouTube URL form and bare IDs, and hands podcast links
+to `fetch_audio_transcript.py` next to it):
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" "<url>"
@@ -40,6 +41,29 @@ do not force it with `--break-system-packages`. Tell the user to install `uv`
 
 **If the video has no captions** or is private/age-restricted, tell the user
 plainly. Do not invent a summary from the title alone.
+
+### Podcast episodes
+
+A podcast episode is named by `<feed URL>#guid=<guid>` (the library page's
+episode picker and `list_feed_episodes` give these) or by its audio file link.
+Pass either to the same script.
+
+- **A feed URL alone** makes the script list the latest episodes, each with
+  its link, and exit with code 2. Show the list and ask which one; then run
+  the script again with that episode's link.
+- The script uses the feed's own transcript when it has one (SRT, WebVTT or
+  JSON). Otherwise it runs speech-to-text with the user's own key: Groq
+  Whisper for English and most languages, Alibaba fun-asr for Chinese (chosen
+  from the feed's language; `--lang zh` forces it, useful for an audio link
+  that has no feed). This takes a minute or more for a long episode; say so
+  before running it.
+- **Exit code 4** means no speech-to-text key is set up. Show the script's
+  message: the user puts `GROQ_API_KEY=…` (or `DASHSCOPE_API_KEY=…`) in
+  `~/.config/pod-tldr/keys.env` and runs `chmod 600` on it, or exports the
+  variable. Never ask the user to paste a key into the chat.
+- The header says `Show`, `Show URL` and `Feed URL` instead of the channel
+  lines, and `Transcript source` instead of `Captions`. With
+  `Timestamps: none` (an untimed feed transcript) leave every `time` empty.
 
 ### Long transcripts
 
@@ -88,7 +112,9 @@ Guidelines:
 ## 3. Show it
 
 Show the summary in chat as Markdown, built from the same fields. Link each
-chapter time to `https://youtu.be/<id>?t=<seconds>`:
+chapter time to `https://youtu.be/<id>?t=<seconds>`; for a podcast, to the
+header's `URL` plus `#t=<seconds>` (most browsers start the audio there), or
+leave times unlinked when the header's `URL` is unknown:
 
 ```markdown
 ## <title>
@@ -117,8 +143,9 @@ Leave out the Mentioned section when `resources` is empty.
 ## 4. Save it to the library
 
 If the Pod TLDR tools are in the session (see `pod-tldr.md`), call
-`save_summary` with `item` set to `https://www.youtube.com/watch?v=<id>`, the
-`summary` object and `origin: "skill:summarize"`. Then say in one line that
+`save_summary` with `item` set to `https://www.youtube.com/watch?v=<id>` (for
+a podcast, the header's `Episode` value), the `summary` object and
+`origin: "skill:summarize"`. Then say in one line that
 it is in the library. If `get_settings` has a `page_url`, give that link.
 
 If the tools are not in the session, say in one line: "Not saved: Pod TLDR isn't
