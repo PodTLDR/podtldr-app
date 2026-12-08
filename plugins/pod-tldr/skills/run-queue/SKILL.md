@@ -34,7 +34,7 @@ allowed that one command and no other shell command.
 
    If the check's output has a line starting `stt: local`, podcasts are
    transcribed on this computer, which is slow: in step 3, claim with
-   `lease_seconds: 3600`, and end the loop after the first podcast episode
+   `podcast_lease_seconds: 3600`, and end the loop after the first podcast episode
    (done or failed). If that line is `stt: local (model not downloaded)`,
    the speech model is not on this computer yet: add `--no-model-download`
    to every podcast command in step 3.4, so this run does not start a large
@@ -50,8 +50,9 @@ allowed that one command and no other shell command.
    they are not in the session, stop as that file says.
 2. Call `get_settings` once. Write every summary in its `summary_language`.
 3. Repeat up to 5 times:
-   1. Call `claim_next`, with no arguments (or `lease_seconds: 3600` when
-      the check said `stt: local`).
+   1. Call `claim_next`, with no arguments (or `podcast_lease_seconds: 3600`
+      when the check said `stt: local`: podcast episodes are then held for an
+      hour, other items for the usual 15 minutes).
    2. If `entry` is null, the queue is empty: stop the loop.
    3. If `entry.item.platform` is not `youtube` or `podcast`, call
       `fail_job` with `item: entry.item.item_id` and `error: "Only YouTube
@@ -94,8 +95,9 @@ allowed that one command and no other shell command.
    skill's "Podcast episodes" part says.
 
    Finish each claimed item with `save_summary` or `fail_job` before claiming
-   the next one. A claim is held for 15 minutes (or the `lease_seconds`
-   given); after that another run may take the video again.
+   the next one. A claim is held for 15 minutes (an hour for a podcast
+   episode with `podcast_lease_seconds: 3600`); after that another run may
+   take it again.
 4. Do not print the full summaries in chat. Report one line per video: its
    title, and "done" or "failed" with the reason. If the loop stopped after 5 videos, say that more may be
    waiting and that `/run-queue` continues. If `get_settings` has a `page_url`,

@@ -673,12 +673,23 @@ def create_server(
                 "run may take it. Finish with save_summary or fail_job inside this time.",
             ),
         ] = 900,
+        podcast_lease_seconds: Annotated[
+            int | None,
+            Field(
+                ge=30,
+                le=3600,
+                description="If the entry is a podcast episode, hold it this long "
+                "instead of lease_seconds (for runs that transcribe audio slowly).",
+            ),
+        ] = None,
     ) -> ClaimResult:
         """Take your oldest waiting entry and mark it processing. Two runs never get the same entry. Returns
         entry: null when nothing is waiting. If a run dies, its entry becomes claimable again when the lease
         runs out."""
         try:
-            row = await store().claim_next(_token(), lease_seconds)
+            row = await store().claim_next(
+                _token(), lease_seconds, podcast_lease_seconds
+            )
         except StoreError as e:
             raise _store_failure(e) from e
         return ClaimResult(entry=_entry_out(row) if row else None)
