@@ -2,6 +2,7 @@ import httpx
 import pytest
 
 from summarizer_mcp.resolver import (
+    ItemMetadata,
     ItemNotFound,
     ResolveError,
     YouTubeProvider,
@@ -257,3 +258,25 @@ def test_youtube_channel_url(value, expected):
     from summarizer_mcp.resolver.youtube import channel_url
 
     assert channel_url(value) == expected
+
+
+async def test_youtube_thumbnail_is_built_from_the_id():
+    async with _http(
+        lambda r: httpx.Response(
+            200,
+            json={"title": "t", "thumbnail_url": "http://elsewhere.example/x.jpg"},
+        )
+    ) as http:
+        meta = await YouTubeProvider().resolve(REG.match(VID), http)
+    assert meta.thumbnail_url == f"https://i.ytimg.com/vi/{VID}/mqdefault.jpg"
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_youtube_private_video_still_has_a_thumbnail(status):
+    async with _http(lambda r: httpx.Response(status)) as http:
+        meta = await YouTubeProvider().resolve(REG.match(VID), http)
+    assert meta.thumbnail_url == f"https://i.ytimg.com/vi/{VID}/mqdefault.jpg"
+
+
+def test_item_metadata_has_no_thumbnail_by_default():
+    assert ItemMetadata().thumbnail_url is None

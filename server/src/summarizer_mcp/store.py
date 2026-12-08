@@ -107,6 +107,7 @@ class Store:
         creator_url: str | None = None,
         published_at: str | None = None,
         source_category: str | None = None,
+        thumbnail_url: str | None = None,
     ) -> dict:
         rows = await self._send(
             "POST",
@@ -126,6 +127,7 @@ class Store:
                 "p_creator_url": creator_url,
                 "p_published_at": published_at,
                 "p_source_category": source_category,
+                "p_thumbnail_url": thumbnail_url,
             },
         )
         return rows[0]

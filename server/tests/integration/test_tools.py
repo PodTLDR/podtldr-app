@@ -216,10 +216,12 @@ async def test_row_level_security_holds_without_the_server(alice, bob, vid, sett
             },
         )
         assert r.status_code in (401, 403), r.text
-        r = await rest.patch(
-            "/items", params={"id": f"eq.{item_id}"}, json={"title": "defaced"}
-        )
-        assert r.status_code in (401, 403), r.text
+        for change in (
+            {"title": "defaced"},
+            {"thumbnail_url": "https://x.example/a.jpg"},
+        ):
+            r = await rest.patch("/items", params={"id": f"eq.{item_id}"}, json=change)
+            assert r.status_code in (401, 403), r.text
         for fn, args in (
             (
                 "upsert_item",
@@ -646,6 +648,7 @@ async def test_stored_text_comes_back_as_plain_data(new_user, vid):
         "creatorUrl": None,
         "publishedAt": None,
         "transcriptSource": None,
+        "thumbnailUrl": None,
     }
     assert (await user.call("list_library"))["entries"][0]["rating"] is None
 
@@ -670,6 +673,7 @@ async def test_resolve_link(alice, vid):
         "creator_url": "https://www.youtube.com/@channel",
         "published_at": None,
         "source_category": None,
+        "thumbnail_url": f"https://i.ytimg.com/vi/{v}/mqdefault.jpg",
     }
     assert (
         fresh["supported"],
@@ -805,6 +809,145 @@ async def test_private_video_can_still_be_queued_and_saved(new_user, vid):
     assert (await user.call("list_library"))["entries"][0]["item"]["title"] == SUMMARY[
         "title"
     ]
+    # The thumbnail does not need oEmbed: it is built from the id.
+    assert (
+        saved["entry"]["item"]["thumbnail_url"]
+        == f"https://i.ytimg.com/vi/{v}/mqdefault.jpg"
+    )
+
+
+# ------------------------------------------------------------------ thumbnails
+
+
+async def test_every_tool_returns_the_items_thumbnail(new_user, vid):
+    user = await new_user("thumbs")
+    v = vid(1)
+    thumb = f"https://i.ytimg.com/vi/{v}/mqdefault.jpg"
+    entry = (await user.call("enqueue", link=v))["entry"]
+    assert entry["item"]["thumbnail_url"] == thumb
+    queued = (await user.call("list_queue"))["entries"]
+    assert [e["item"]["thumbnail_url"] for e in queued] == [thumb]
+    claimed = (await user.call("claim_next"))["entry"]
+    assert claimed["item"]["thumbnail_url"] == thumb
+    # A thumbnail the run reports never replaces the server's own.
+    saved = await user.call(
+        "save_summary",
+        item=v,
+        summary={**SUMMARY, "thumbnailUrl": "https://elsewhere.example/x.jpg"},
+    )
+    assert saved["entry"]["item"]["thumbnail_url"] == thumb
+    assert (await user.call("list_library"))["entries"][0]["item"][
+        "thumbnail_url"
+    ] == thumb
+    got = await user.call("get_summary", item=v)
+    assert got["entry"]["item"]["thumbnail_url"] == thumb
+    assert got["summary"]["thumbnailUrl"] == "https://elsewhere.example/x.jpg"
+
+
+async def test_a_reported_thumbnail_stays_with_its_user(new_user, vid, settings):
+    """The platform could not be asked, so the item has no thumbnail. A user's own run
+    fills the gap for that user only; the shared row and other users never see it."""
+    first, second = await new_user("thumb1"), await new_user("thumb2")
+    v = "down" + vid(1)[:7]
+    mine = "https://cdn.example.com/cover.jpg"
+    entry = (await first.call("enqueue", link=v))["entry"]
+    assert entry["item"]["thumbnail_url"] is None
+    item_id = entry["item"]["item_id"]
+
+    saved = await first.call(
+        "save_summary", item=item_id, summary={**SUMMARY, "thumbnailUrl": mine}
+    )
+    assert saved["entry"]["item"]["thumbnail_url"] == mine
+    row = (await first.call("list_library"))["entries"][0]
+    assert row["item"]["thumbnail_url"] == mine
+
+    other = (await second.call("enqueue", link=v))["entry"]
+    assert other["item"]["thumbnail_url"] is None
+    async with httpx.AsyncClient(
+        base_url=f"{settings.supabase_url}/rest/v1",
+        headers={
+            "apikey": settings.supabase_secret_key,
+            "Authorization": f"Bearer {settings.supabase_secret_key}",
+        },
+    ) as service:
+        shared = (
+            await service.get(
+                "/items", params={"id": f"eq.{item_id}", "select": "thumbnail_url"}
+            )
+        ).json()
+    assert shared == [{"thumbnail_url": None}]
+
+
+async def test_only_https_thumbnails_are_kept(new_user, vid):
+    user = await new_user("thumbbad")
+    for n, bad in enumerate(
+        [
+            "http://cdn.example.com/a.jpg",
+            "data:image/png;base64,AAAA",
+            "javascript:alert(1)",
+        ]
+    ):
+        v = "down" + vid(n)[:7]
+        saved = await user.call(
+            "save_summary", item=v, summary={**SUMMARY, "thumbnailUrl": bad}
+        )
+        # The summary saves; the thumbnail is not stored.
+        assert saved["entry"]["item"]["thumbnail_url"] is None
+        got = await user.call("get_summary", item=v)
+        assert got["summary"]["thumbnailUrl"] is None
+
+    # A summary its owner wrote straight to the database is checked on the way out.
+    v = "down" + vid(9)[:7]
+    item_id = (await user.call("enqueue", link=v))["entry"]["item"]["item_id"]
+    async with user.rest() as rest:
+        r = await rest.patch(
+            "/library_entries",
+            params={"item_id": f"eq.{item_id}"},
+            json={
+                "state": "done",
+                "summarized_at": "2026-01-01T00:00:00Z",
+                "summary": {"bottomLine": "b", "thumbnailUrl": "javascript:alert(1)"},
+            },
+        )
+        assert r.status_code in (200, 204), r.text
+    got = await user.call("get_summary", item=item_id)
+    assert got["entry"]["item"]["thumbnail_url"] is None
+    rows = (await user.call("list_library"))["entries"]
+    assert all(r["item"]["thumbnail_url"] is None for r in rows)
+
+
+async def test_resummarize_refreshes_the_thumbnail(new_user, vid, settings):
+    user = await new_user("thumbre")
+    v = vid(1)
+    thumb = f"https://i.ytimg.com/vi/{v}/mqdefault.jpg"
+    item_id = (await user.call("enqueue", link=v))["entry"]["item"]["item_id"]
+    await user.call("save_summary", item=item_id, summary=SUMMARY)
+    async with httpx.AsyncClient(
+        base_url=f"{settings.supabase_url}/rest/v1",
+        headers={
+            "apikey": settings.supabase_secret_key,
+            "Authorization": f"Bearer {settings.supabase_secret_key}",
+        },
+    ) as service:
+        r = await service.patch(
+            "/items",
+            params={"id": f"eq.{item_id}"},
+            json={"thumbnail_url": "https://old.example/stale.jpg"},
+        )
+        assert r.status_code in (200, 204), r.text
+        # The database refuses a scheme other than https even from the server.
+        r = await service.patch(
+            "/items",
+            params={"id": f"eq.{item_id}"},
+            json={"thumbnail_url": "http://old.example/stale.jpg"},
+        )
+        assert r.status_code == 400, r.text
+
+    # A plain enqueue of a done item does not ask the platform again.
+    again = await user.call("enqueue", link=v)
+    assert again["entry"]["item"]["thumbnail_url"] == "https://old.example/stale.jpg"
+    redo = await user.call("enqueue", link=v, resummarize=True)
+    assert redo["entry"]["item"]["thumbnail_url"] == thumb
 
 
 # ------------------------------------------------------------------ own runs only

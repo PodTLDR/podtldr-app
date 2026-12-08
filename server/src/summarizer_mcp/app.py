@@ -68,6 +68,7 @@ from .models import (
     language_tag,
     normalize_summary,
     one_line,
+    thumbnail_url,
 )
 from .resolver import (
     ItemMetadata,
@@ -168,6 +169,7 @@ def _item_out(row: dict[str, Any]) -> ItemOut:
         creator_url=_https(row.get("creator_url")),
         published_at=_published(row.get("published_at")),
         source_category=row.get("source_category"),
+        thumbnail_url=thumbnail_url(row.get("thumbnail_url")),
     )
 
 
@@ -224,6 +226,9 @@ def _entry_out(row: dict[str, Any], item: dict[str, Any] | None = None) -> Entry
         )
         out.creator_url = out.creator_url or _https(summary.get("creatorUrl"))
         out.published_at = out.published_at or _published(summary.get("publishedAt"))
+        out.thumbnail_url = out.thumbnail_url or thumbnail_url(
+            summary.get("thumbnailUrl")
+        )
     return EntryOut(
         item=out,
         state=row["state"],
@@ -405,11 +410,17 @@ def create_server(
             log.info("lookup failed for %s:%s: %s", m.platform, m.platform_id, e)
             return None, None
 
-    async def ensure_item(m: LinkMatch, *, reject_missing: bool) -> dict[str, Any]:
-        """The stored shared item for this link, creating or completing it from the platform."""
+    async def ensure_item(
+        m: LinkMatch, *, reject_missing: bool, refresh: bool = False
+    ) -> dict[str, Any]:
+        """The stored shared item for this link, creating or completing it from the platform.
+
+        refresh asks the platform again even for a complete item (enqueue with
+        resummarize), so details that change, such as artwork, are brought up to date.
+        A fresh value replaces the stored one; a missing one never blanks it."""
         require_supported(m)
         known = await store().find_item(m.platform, m.platform_id)
-        if known and known.get("title"):
+        if known and known.get("title") and not refresh:
             return known
         meta, exists = await lookup(m)
         if exists is False and reject_missing and not known:
@@ -433,6 +444,8 @@ def create_server(
             creator_url=meta.creator_url,
             published_at=meta.published_at,
             source_category=meta.source_category,
+            # https only, from any provider; anything else stores no thumbnail.
+            thumbnail_url=thumbnail_url(meta.thumbnail_url),
         )
 
     async def existing_item_id(item: str) -> str | None:
@@ -512,6 +525,7 @@ def create_server(
                     "creator_url": meta.creator_url,
                     "published_at": meta.published_at,
                     "source_category": meta.source_category,
+                    "thumbnail_url": meta.thumbnail_url,
                 }
                 source = "platform"
         return ResolveResult(
@@ -546,7 +560,7 @@ def create_server(
         is. A failed item goes back to queued, which is how to retry it."""
         m = match_link(link)
         try:
-            item = await ensure_item(m, reject_missing=True)
+            item = await ensure_item(m, reject_missing=True, refresh=resummarize)
             result = await store().enqueue(_token(), item["id"], origin, resummarize)
         except StoreError as e:
             raise _store_failure(e) from e
