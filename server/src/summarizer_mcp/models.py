@@ -1,6 +1,6 @@
 """Shapes that cross the tool boundary, and the summary normaliser.
 
-The stored summary follows the library page: bottomLine, rating, verdict,
+The stored summary follows the library view: bottomLine, rating, verdict,
 flags[], keyIdeas[{idea, detail}], timeline[{time, topic}], plus title,
 creator, durationSeconds, language (of the item) and summaryLanguage (of the
 summary text). Limits are the page's own.
@@ -56,7 +56,7 @@ PUBLISHED = re.compile(
     r"^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2}))?$"
 )
 HTTPS_URL = re.compile(r"^https://[^\s\x00-\x1f\x7f]+$")
-# A thumbnail goes into <img src> on the library page: https only, a host, no
+# A thumbnail goes into <img src> in the library view: https only, a host, no
 # user info, no quotes, angle brackets or backslashes.
 THUMBNAIL_URL = re.compile(
     r"^https://[A-Za-z0-9.-]+(?::\d{1,5})?(?:[/?#][^\s\"'<>\\\x00-\x1f\x7f]*)?$"
@@ -668,7 +668,6 @@ class DeleteResult(BaseModel):
 
 class SettingsOut(BaseModel):
     summary_language: str = Field(description="Language your summaries are written in.")
-    page_url: str | None = Field(description="Address of your library page, if set.")
 
 
 # ------------------------------------------------------------------ device tokens

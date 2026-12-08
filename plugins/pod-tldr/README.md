@@ -1,6 +1,6 @@
 # Pod TLDR — Claude Code plugin
 
-Paste a YouTube URL or a podcast episode and get a bottom line, ranked key ideas and timestamped chapters (linked to the moment in the video or the audio), built from the transcript. Summaries and the queue are kept in your Pod TLDR library, which you can browse on your own library page in claude.ai.
+Paste a YouTube URL or a podcast episode and get a bottom line, ranked key ideas and timestamped chapters (linked to the moment in the video or the audio), built from the transcript. Summaries and the queue are kept in your Pod TLDR library, which you browse in claude.ai and the Claude apps: ask Claude to open your Pod TLDR library.
 
 ## Install
 
@@ -10,7 +10,7 @@ Paste a YouTube URL or a podcast episode and get a bottom line, ranked key ideas
 2. Install **pod-tldr**.
 3. On the plugin's page, under **Connectors**, connect **Pod TLDR** and sign in to your Pod TLDR account (email or Google), or create one. Then choose Allow.
 
-The plugin and its connector are saved to your Claude account, so you have them wherever you sign in: chat on the web, desktop and mobile, your library page, and Claude Code with the same account. On a Team or Enterprise plan, an Owner first adds the plugin's connector under **Organization settings**, then **Connectors**.
+The plugin and its connector are saved to your Claude account, so you have them wherever you sign in: chat on the web, desktop and mobile, your library, and Claude Code with the same account. On a Team or Enterprise plan, an Owner first adds the plugin's connector under **Organization settings**, then **Connectors**.
 
 ### In Claude Code only
 
@@ -25,11 +25,11 @@ From a local clone, use the clone's path instead: `/plugin marketplace add ./pod
 claude mcp login "plugin:pod-tldr:Pod TLDR"
 ```
 
-A plugin installed this way stays on this computer, and so does its sign-in: your library page in claude.ai can't use it. For the page, also install the plugin in claude.ai as above, or add a custom connector there (**Settings**, then **Connectors**) named exactly `Pod TLDR` with the address `https://mcp.podtldr.app/mcp`.
+A plugin installed this way stays on this computer, and so does its sign-in: your library, which opens in claude.ai and the Claude apps, can't use it. For the library, also install the plugin in claude.ai as above, or add a custom connector there (**Settings**, then **Connectors**) named exactly `Pod TLDR` with the address `https://mcp.podtldr.app/mcp`.
 
 ### Transcripts
 
-Summarizing a video fetches its transcript on your own computer, because YouTube blocks cloud servers. So `/summarize` and `/run-queue` run in Claude Code (in a terminal, or the desktop app's Code tab). Chat on the web or your phone can browse your library and queue links on the library page. Fetching needs one of these:
+Summarizing a video fetches its transcript on your own computer, because YouTube blocks cloud servers. So `/summarize` and `/run-queue` run in Claude Code (in a terminal, or the desktop app's Code tab). Chat on the web or your phone can browse your library and queue links there. Fetching needs one of these:
 
 - [`uv`](https://docs.astral.sh/uv/) on your PATH (recommended). The script then installs `youtube-transcript-api` by itself on its first run.
 - `youtube-transcript-api` importable by `python3`: `python3 -m pip install --user youtube-transcript-api`. Some systems block this install; use uv there.
@@ -37,7 +37,7 @@ Summarizing a video fetches its transcript on your own computer, because YouTube
 
 ### Podcasts
 
-Paste a podcast's RSS feed URL on the library page to pick an episode, or give `/summarize` the feed URL, an episode link (`<feed URL>#guid=<guid>`, which the page's picker uses) or the episode's audio file link (`.mp3`, `.m4a`, …). The server reads the feed only to name and describe the episode; everything else happens on your computer, in `skills/summarize/scripts/fetch_audio_transcript.py` (standard library only), which `fetch_transcript.py` hands podcast links to.
+Paste a podcast's RSS feed URL in the library to pick an episode, or give `/summarize` the feed URL, an episode link (`<feed URL>#guid=<guid>`, which the library's picker uses) or the episode's audio file link (`.mp3`, `.m4a`, …). The server reads the feed only to name and describe the episode; everything else happens on your computer, in `skills/summarize/scripts/fetch_audio_transcript.py` (standard library only), which `fetch_transcript.py` hands podcast links to.
 
 1. **The feed's own transcript first.** If the episode has a `<podcast:transcript>` in SRT, WebVTT or JSON, it is used as is: free, with the publisher's timestamps.
 2. **Otherwise speech-to-text, with your own key.** The audio goes to Groq Whisper (`whisper-large-v3-turbo`, about $0.04 per audio hour) for English and most languages, or to Alibaba Cloud Model Studio's `fun-asr` (about $0.11 per hour) when the feed's language is Chinese (`zh…`). Pod TLDR never sees the key and pays for nothing.
@@ -60,11 +60,11 @@ Settings, all optional: `POD_TLDR_CHUNK_SECONDS` (1200), `POD_TLDR_GROQ_MAX_MB` 
 
 ## Set up
 
-Run `/library-setup` in Claude Code. It checks that Pod TLDR is connected, publishes your own private library page, saves its link in your Pod TLDR settings, and offers to turn on the queue watcher.
+Run `/library-setup` in Claude Code. It checks that Pod TLDR is connected, here and in claude.ai where the library opens, and offers to turn on the queue watcher.
 
 ### The queue watcher
 
-Links you paste on the library page wait until `/run-queue` runs on your computer. The watcher (`watcher/pod_tldr_watch.py`, Python 3.9+, standard library only) runs it for you: a timer checks every 2 minutes with one small request to `https://mcp.podtldr.app/watch/pending`, and starts `claude -p "/pod-tldr:run-queue"` only when something is waiting. An empty queue costs no Claude usage. A run that fails, or leaves the queue no shorter (a lapsed sign-in, say), makes the next tries wait 2, 4, 8 … up to 60 minutes.
+Links you paste in the library wait until `/run-queue` runs on your computer. The watcher (`watcher/pod_tldr_watch.py`, Python 3.9+, standard library only) runs it for you: a timer checks every 2 minutes with one small request to `https://mcp.podtldr.app/watch/pending`, and starts `claude -p "/pod-tldr:run-queue"` only when something is waiting. An empty queue costs no Claude usage. A run that fails, or leaves the queue no shorter (a lapsed sign-in, say), makes the next tries wait 2, 4, 8 … up to 60 minutes.
 
 - **Timer:** a systemd user timer on Linux, a LaunchAgent on macOS. Windows is not supported yet; `/library-setup` offers a scheduled run instead. Without a systemd user session, the installer prints a crontab line.
 - **Token:** `/library-setup` makes a device token for this computer (`create_device_token`) and stores it in `~/.config/pod-tldr/token`, readable only by you. It can do nothing but read how many of your links are waiting. Only its hash is kept on the server.
@@ -76,7 +76,16 @@ The watcher only runs while your computer is on and you are signed in; links wai
 
 ### Summarize now
 
-With the library page open beside a Claude Code session (for example in the Claude desktop app), the queue's **Summarize now** button asks that session to run `/run-queue` right away. claude.ai asks you to confirm first. The button only shows while links are waiting and a Claude conversation is open beside the page. If that conversation is a claude.ai chat rather than Claude Code on your computer, `/run-queue` claims nothing and tells you where to run it, since transcripts can't be fetched there.
+In the Codex app, the library's queue shows a **Summarize now** button while links are waiting: it asks that Codex chat to run the queue right away. claude.ai, the Claude apps and ChatGPT can't fetch transcripts, so the button doesn't show there; the watcher or `/run-queue` summarizes the queue instead, and the library shows whether the watcher has checked in lately.
+
+### Upgrading from 0.7 or earlier
+
+The library page, a private claude.ai artifact that `/library-setup` published, is retired. The library is now a view that the Pod TLDR server sends, always the latest version, with nothing to publish: in claude.ai or a Claude app with Pod TLDR connected, ask "Open my Pod TLDR library". Your summaries and queue are unchanged.
+
+- Your old page keeps working for now but gets no more updates. Delete it from your artifacts in claude.ai when you like.
+- The `page_url` setting is gone: `get_settings` no longer returns it and `update_settings` refuses it. Update the plugin before running `/library-setup` again.
+- The queue watcher is unchanged; no need to reinstall it.
+- The page's box for summarizing a transcript you paste is gone, because it relied on a claude.ai-only feature. A video without captions can't be summarized for now.
 
 ### Upgrading from 0.3
 
@@ -89,7 +98,7 @@ The plugin was called `youtube-summarizer`, in the `youtube-tools` marketplace, 
 /plugin install pod-tldr@pod-tldr
 ```
 
-Or install it in claude.ai as above. The skills are renamed: `/yt-summary` is now `/summarize`, `/yt-queue` is `/run-queue`, `/yt-setup` is `/library-setup`, and `/yt-migrate` is gone. A crontab line that runs `/youtube-summarizer:yt-queue` needs the new name, `/pod-tldr:run-queue` (run `/library-setup` for the new line). A Claude Code install also needs its own sign-in once (`/mcp`, then `plugin:pod-tldr:Pod TLDR`): until then it hides the `Pod TLDR` connector you added in 0.3 from Claude Code. Keep that connector if you don't install the plugin in claude.ai; the library page uses it.
+Or install it in claude.ai as above. The skills are renamed: `/yt-summary` is now `/summarize`, `/yt-queue` is `/run-queue`, `/yt-setup` is `/library-setup`, and `/yt-migrate` is gone. A crontab line that runs `/youtube-summarizer:yt-queue` needs the new name, `/pod-tldr:run-queue` (run `/library-setup` for the new line). A Claude Code install also needs its own sign-in once (`/mcp`, then `plugin:pod-tldr:Pod TLDR`): until then it hides the `Pod TLDR` connector you added in 0.3 from Claude Code. Keep that connector if you don't install the plugin in claude.ai; the library uses it.
 
 ### Tool names
 
@@ -109,16 +118,18 @@ The skills find the tools by their last part, so any of these works, and prefer 
 | Skill | What it does |
 |---|---|
 | `/summarize <link>` | Summarizes one video and saves it to your library. Also triggers when you paste a YouTube link and ask for a summary. |
-| `/run-queue` | Summarizes the links waiting in your queue, up to 5 per run. Links you paste on the library page wait there until this runs: by hand, from the watcher, or from the page's Summarize now button. |
-| `/library-setup` | Sets up or repairs the sign-in, the connector, the library page and the queue watcher. |
+| `/run-queue` | Summarizes the links waiting in your queue, up to 5 per run. Links you paste in the library wait there until this runs: by hand, or from the watcher. |
+| `/library-setup` | Sets up or repairs the sign-in, the connector and the queue watcher. |
 
 Transcripts are always fetched on your own computer: YouTube blocks cloud servers. That is also why a queue run has to happen here, by hand, from the watcher or on a local schedule, and not in a cloud routine.
 
 Works with `watch?v=`, `youtu.be/`, `/shorts/`, `/live/`, `/embed/` links and bare video IDs. Videos without captions can't be summarized.
 
-## The library page
+## The library
 
-The page source is [`page/index.html`](page/index.html) (`summary-page/index.html` at the root of the repository links to it). It holds no data of its own: it lists your library and queue through Pod TLDR on your claude.ai account (the plugin's connector when the plugin is installed in claude.ai, or a custom connector named exactly `Pod TLDR`; a Claude Code-only install can't serve it), polling the queue every 30 seconds, and adds, retries and deletes through the same tools. It can also summarize a transcript you paste, with Claude, and save it to the library. The first time it calls Pod TLDR, claude.ai asks you once to allow it.
+The library is an [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) view served by the Pod TLDR server ([`server/src/summarizer_mcp/view/library.html`](../../server/src/summarizer_mcp/view/library.html)); its `open_library` tool opens it. It shows in claude.ai, the Claude desktop and mobile apps, ChatGPT and the Codex app. Claude Code and the Codex CLI don't show views yet, so there the same tool answers with a plain-text list of your queue and latest summaries.
+
+The view holds no data of its own: it lists your library and queue, polls the queue while links are waiting, and adds, retries and deletes through Pod TLDR's tools, all through the chat app it opens in. In claude.ai that means Pod TLDR on your claude.ai account (the plugin's connector when the plugin is installed in claude.ai, or a custom connector named exactly `Pod TLDR`; a Claude Code-only install can't serve it).
 
 ## License
 

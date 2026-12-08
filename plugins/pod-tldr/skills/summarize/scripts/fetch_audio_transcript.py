@@ -4,7 +4,7 @@
 Usage: fetch_audio_transcript.py <episode> [--lang zh] [--stt auto|groq|dashscope] [--max-chars N]
        fetch_audio_transcript.py <feed URL>             (lists the feed's episodes)
 
-<episode> is an episode link, <feed URL>#guid=<guid> (the Pod TLDR library page
+<episode> is an episode link, <feed URL>#guid=<guid> (the Pod TLDR library view
 and list_feed_episodes give these), or the episode's audio file link.
 fetch_transcript.py hands every link that is not YouTube to this script, so the
 summarize and run-queue skills run one command for both.

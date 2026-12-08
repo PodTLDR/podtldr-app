@@ -44,7 +44,7 @@ plainly. Do not invent a summary from the title alone.
 
 ### Podcast episodes
 
-A podcast episode is named by `<feed URL>#guid=<guid>` (the library page's
+A podcast episode is named by `<feed URL>#guid=<guid>` (the library's
 episode picker and `list_feed_episodes` give these) or by its audio file link.
 Pass either to the same script.
 
@@ -146,7 +146,7 @@ If the Pod TLDR tools are in the session (see `pod-tldr.md`), call
 `save_summary` with `item` set to `https://www.youtube.com/watch?v=<id>` (for
 a podcast, the header's `Episode` value), the `summary` object and
 `origin: "skill:summarize"`. Then say in one line that
-it is in the library. If `get_settings` has a `page_url`, give that link.
+it is in the library.
 
 If the tools are not in the session, say in one line: "Not saved: Pod TLDR isn't
 connected. Run /library-setup to connect it." Do not try another way

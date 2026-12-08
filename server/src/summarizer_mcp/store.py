@@ -250,19 +250,18 @@ class Store:
             "GET",
             "/user_settings",
             self._user(token),
-            params={"select": "page_url,preferences", "limit": "1"},
+            params={"select": "preferences", "limit": "1"},
         )
         return rows[0] if rows else None
 
-    async def put_settings(
-        self, token: str, page_url: str | None, preferences: dict
-    ) -> dict:
+    async def put_settings(self, token: str, preferences: dict) -> dict:
+        # The table's page_url column (the retired artifact page's address) is left as it is.
         rows = await self._send(
             "POST",
             "/user_settings",
             self._user(token),
             params={"on_conflict": "user_id"},
-            json={"page_url": page_url, "preferences": preferences},
+            json={"preferences": preferences},
             prefer="resolution=merge-duplicates,return=representation",
         )
         return rows[0]

@@ -242,7 +242,7 @@ async def test_row_level_security_holds_without_the_server(alice, bob, vid, sett
         # Bob's own settings row works.
         r = await rest.post(
             "/user_settings",
-            json={"page_url": "https://claude.ai/artifact/example"},
+            json={"preferences": {"summaryLanguage": "fr"}},
             headers={"Prefer": "return=representation"},
         )
         assert r.status_code == 201 and r.json()[0]["user_id"] == bob.user_id
@@ -1015,31 +1015,22 @@ async def test_no_shared_summary_store_is_left(alice, vid):
 
 async def test_settings_and_summary_language(new_user, vid):
     user = await new_user("settings")
-    assert await user.call("get_settings") == {
-        "summary_language": "en",
-        "page_url": None,
-    }
+    assert await user.call("get_settings") == {"summary_language": "en"}
 
     # Only the fields passed change.
-    changed = await user.call(
-        "update_settings", page_url="https://claude.ai/artifact/example"
-    )
-    assert changed == {
-        "summary_language": "en",
-        "page_url": "https://claude.ai/artifact/example",
-    }
+    assert (await user.call("update_settings")) == {"summary_language": "en"}
     assert (await user.call("update_settings", summary_language="zh-Hans")) == {
         "summary_language": "zh-Hans",
-        "page_url": "https://claude.ai/artifact/example",
     }
-    assert (await user.call("update_settings", page_url=""))["page_url"] is None
+    assert (await user.call("update_settings")) == {"summary_language": "zh-Hans"}
     with pytest.raises(ToolError):
         await user.call("update_settings", summary_language="not a language")
-    with pytest.raises(ToolError):
-        await user.call("update_settings", page_url="http://not-https.example")
     # Removed settings are refused, not silently ignored.
     with pytest.raises(ToolError):
         await user.call("update_settings", share_summaries=True)
+    # page_url went with the artifact page (0.8).
+    with pytest.raises(ToolError):
+        await user.call("update_settings", page_url="https://claude.ai/artifact/x")
 
     # The setting fills in a summary's language; a per-save language overrides it.
     by_setting, by_save = vid(1), vid(2)

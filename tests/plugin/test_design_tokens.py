@@ -1,6 +1,6 @@
 """Every surface's copy of the design tokens must match design/tokens.css.
 
-The library page and the server's consent pages can't load design/tokens.css, so each
+The library view and the server's consent pages can't load design/tokens.css, so each
 keeps its own copy of the tokens it uses. This catches a copy that drifts.
 """
 
@@ -12,7 +12,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 TOKENS = ROOT / "design" / "tokens.css"
 COPIES = [
-    ROOT / "plugins" / "pod-tldr" / "page" / "index.html",
     ROOT / "server" / "src" / "summarizer_mcp" / "view" / "library.html",
     ROOT / "server" / "src" / "summarizer_mcp" / "static" / "consent.css",
     ROOT / "site" / "style.css",

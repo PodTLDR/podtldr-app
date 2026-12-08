@@ -1,4 +1,4 @@
-"""YouTube: every link shape the transcript script and the library page accept."""
+"""YouTube: every link shape the transcript script and the library view accept."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _PATH_KINDS = ("shorts", "live", "embed", "v", "e")
 OEMBED_URL = "https://www.youtube.com/oembed"
 # YouTube serves every video's thumbnail at a fixed address; mqdefault is 16:9.
-# The library page and the backfill migration build the same address.
+# The library view and the backfill migration build the same address.
 THUMBNAIL_URL = "https://i.ytimg.com/vi/{}/mqdefault.jpg"
 CHANNEL_URL = re.compile(
     r"^https://www\.youtube\.com/(?:@[\w.-]{1,100}|channel/UC[\w-]{22}|c/[\w.-]{1,100}|user/[\w.-]{1,100})$"
