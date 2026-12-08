@@ -841,6 +841,7 @@ def test_local_runs_in_rounds_and_carries_on(net, capsys, monkeypatch, tmp_path)
     clock = Clock()
     monkeypatch.setattr(fat.time, "monotonic", clock)
     monkeypatch.setattr(fat, "LOCAL_BUDGET", 35)
+    monkeypatch.setattr(fat, "NEAR_END", 0)  # three rounds, even near the end
 
     def tick():
         clock.now += 10  # each segment takes 10 s to hear
@@ -965,6 +966,23 @@ SLOW_DOWNLOAD = (
 )
 
 
+def test_a_round_that_reaches_its_deadline_near_the_end_finishes(
+    net, capsys, monkeypatch
+):
+    clock = Clock()
+    monkeypatch.setattr(fat.time, "monotonic", clock)
+    # The deadline passes with the segment that ends at 01:49, 11 s before the end.
+    monkeypatch.setattr(fat, "LOCAL_BUDGET", 95)
+    calls = fake_engine(
+        monkeypatch, SPOKEN, on_segment=lambda: setattr(clock, "now", clock.now + 10)
+    )
+    net(audio_routes()[1])
+    code, out, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code in (0, None), err
+    assert len(calls["transcribe"]) == 1
+    assert "Sentence 11." in out
+
+
 def test_a_model_download_that_runs_out_of_time_says_so(net, capsys, monkeypatch):
     fake_engine(monkeypatch, SPOKEN)
     not_cached(monkeypatch)
@@ -1017,6 +1035,7 @@ def test_running_out_of_time_before_transcribing_keeps_the_progress(
     clock = Clock()
     monkeypatch.setattr(fat.time, "monotonic", clock)
     monkeypatch.setattr(fat, "LOCAL_BUDGET", 35)
+    monkeypatch.setattr(fat, "NEAR_END", 0)  # three rounds, even near the end
     calls = fake_engine(
         monkeypatch, SPOKEN, on_segment=lambda: setattr(clock, "now", clock.now + 10)
     )
@@ -1048,6 +1067,7 @@ def test_a_cut_off_progress_line_is_dropped(net, capsys, monkeypatch, tmp_path):
     clock = Clock()
     monkeypatch.setattr(fat.time, "monotonic", clock)
     monkeypatch.setattr(fat, "LOCAL_BUDGET", 35)
+    monkeypatch.setattr(fat, "NEAR_END", 0)  # three rounds, even near the end
     calls = fake_engine(
         monkeypatch, SPOKEN, on_segment=lambda: setattr(clock, "now", clock.now + 10)
     )

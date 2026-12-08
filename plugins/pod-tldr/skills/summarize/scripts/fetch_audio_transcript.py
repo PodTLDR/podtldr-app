@@ -127,6 +127,9 @@ PREPARE_BUDGET = 540
 # PyAV 19 dropped an argument faster-whisper 1.2.1 passes when it opens audio.
 LOCAL_DEPS = f"{LOCAL_PIN} 'av<19'"
 UV_RERUN_ENV = "POD_TLDR_UV_RERUN"
+# A round past its deadline still finishes an episode with less than this many
+# seconds of audio left.
+NEAR_END = 30
 # The uv rerun is part of the same round: the parent passes on its deadline
 # (a time.time() value) so the child does not start a fresh budget.
 DEADLINE_ENV = "POD_TLDR_LOCAL_DEADLINE"
@@ -1472,7 +1475,9 @@ def _whisper(fw, path, model_name, device, audio_path, lang, segs, progress, dea
                     file=sys.stderr,
                 )
                 last_note = now
-            if now >= deadline:
+            # Close to the end, finish instead: stopping there would only leave the
+            # next round to find that nothing is left.
+            if now >= deadline and offset + float(seg.end) < total - NEAR_END:
                 raise Failed(
                     f"transcribed {ts(offset + float(seg.end))} of {ts(total)} so far on this "
                     "computer. Run the same command again to carry on from there",
