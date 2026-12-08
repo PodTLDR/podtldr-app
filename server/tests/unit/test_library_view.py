@@ -2,14 +2,17 @@
 
 import json
 import re
+import shutil
+import subprocess
 from importlib import resources
 
 import pytest
 from fastmcp import Client
 from starlette.testclient import TestClient
 
-from summarizer_mcp.app import VIEW_URI, create_asgi, create_server
+from summarizer_mcp.app import VIEW_URI, create_asgi, create_server, library_text
 from summarizer_mcp.config import Settings
+from summarizer_mcp.models import LibraryView, WatcherOut
 
 PUBLIC = "summarizer.example.com"
 SETTINGS = dict(
@@ -172,3 +175,117 @@ def test_view_keeps_the_old_pages_features():
         ["skim", "Skim"],
         ["skip", "Skip"],
     ]
+
+
+def _item(n: int, **kw) -> dict:
+    return {
+        "item_id": f"i{n}",
+        "platform": "youtube",
+        "platform_id": f"vid{n:08d}",
+        "url": f"https://www.youtube.com/watch?v=vid{n:08d}",
+        "media_type": "video",
+        **kw,
+    }
+
+
+def test_open_library_reads_as_text_where_no_view_shows():
+    """Claude Code and the Codex CLI show no views: the tool's text must stand on its own."""
+    view = LibraryView.model_validate(
+        {
+            "library": {
+                "entries": [
+                    {
+                        "item": _item(
+                            1, title="How  tides\nwork", creator="Sea Channel"
+                        ),
+                        "state": "done",
+                        "origin": "page",
+                        "rating": "watch",
+                        "bottom_line": "The moon pulls. " * 40,
+                    }
+                ],
+                "total": 1,
+                "next_cursor": None,
+            },
+            "queue": {
+                "entries": [
+                    {
+                        "item": _item(2, title="Waiting one"),
+                        "state": "queued",
+                        "origin": "page",
+                        "attempts": 0,
+                        "has_summary": False,
+                    },
+                    {
+                        "item": _item(3),
+                        "state": "failed",
+                        "origin": "page",
+                        "attempts": 2,
+                        "has_summary": False,
+                        "error": "No captions.",
+                    },
+                ],
+                "has_more": False,
+            },
+            "watcher": None,
+        }
+    )
+    text = library_text(view)
+    assert text.startswith(
+        "Pod TLDR library: 1 summary.\nQueue: 1 waiting, 1 failed.\n"
+    )
+    assert "No queue watcher has checked in" in text
+    assert "- waiting · Waiting one" in text
+    assert (
+        "- failed · https://www.youtube.com/watch?v=vid00000003: No captions." in text
+    )
+    assert "- [watch] How tides work (Sea Channel): The moon pulls." in text
+    assert max(len(line) for line in text.splitlines()) < 400
+    assert "claude.ai, the Claude apps, ChatGPT or the Codex app" in text
+
+    view.watcher = WatcherOut(name="laptop", last_seen_at="2026-12-09T10:00:00Z")
+    view.queue.entries = []
+    text = library_text(view)
+    assert "Queue: empty." in text and '"laptop" last checked in' in text
+
+
+def _function(js: str, name: str) -> str:
+    start = js.index(f"async function {name}(")
+    return js[start : js.index("\n  }\n", start) + 4]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_enqueue_link_says_whether_the_link_was_queued():
+    """The feed picker shows "Added" only on success, so enqueueLink must report failure."""
+    fn = _function(view_script(), "enqueueLink")
+    harness = (
+        "var host = {ready: true}, state = {}, linkEl = {}, OUTCOME = {queued: 'q'}, els = {};\n"
+        "function $(id) { return els[id] = els[id] || {}; }\n"
+        "function setStatus() {} function renderDup() {} function schedule() {}\n"
+        "function loadQueue() { return Promise.resolve(); } function loadLibrary() {}\n"
+        "function watchUrl(id) { return id; } function errorText(e, d) { return d; }\n"
+        "var fail = false;\n"
+        "async function call() { if (fail) throw new Error('no'); return {outcome: 'queued'}; }\n"
+        + fn
+        + "\n(async function () {\n"
+        "  var ok = await enqueueLink('https://f.example/x.xml#guid=1', false, null);\n"
+        "  fail = true;\n"
+        "  var bad = await enqueueLink('https://f.example/x.xml#guid=1', false, null);\n"
+        "  state.conn = {code: 'down'};\n"
+        "  var offline = await enqueueLink('https://f.example/x.xml#guid=1', false, null);\n"
+        "  console.log(JSON.stringify([ok, bad, offline, els.go.disabled]));\n"
+        "})();\n"
+    )
+    out = subprocess.run(
+        ["node", "-e", harness], capture_output=True, text=True, timeout=30
+    )
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [True, False, False, False]
+
+
+def test_feed_picker_marks_added_only_on_success():
+    js = view_script()
+    picker = js[js.index("async function openFeed(") :]
+    picker = picker[: picker.index("\n  }\n")]
+    assert 'if (ok) b.textContent = "Added"' in picker
+    assert "b.disabled = false" in picker

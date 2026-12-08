@@ -1,6 +1,6 @@
 ---
 name: library-setup
-description: Set up the Pod TLDR plugin - sign in to the plugin's Pod TLDR connector, check that the library page can reach Pod TLDR through claude.ai, publish the user's own library page as a private artifact, save its link, and turn on the queue watcher that runs the queue on this computer. Use when the user asks to set up, install, configure or repair Pod TLDR, its sign-in, its library page, its connector or its queue watcher, or when another skill of this plugin says Pod TLDR is not signed in.
+description: Set up the Pod TLDR plugin - sign in to the plugin's Pod TLDR connector, check that Pod TLDR is connected where the library view opens (claude.ai and the Claude apps), and turn on the queue watcher that runs the queue on this computer. Use when the user asks to set up, install, configure or repair Pod TLDR, its sign-in, its library, its connector or its queue watcher, or when another skill of this plugin says Pod TLDR is not signed in.
 ---
 
 # Set up Pod TLDR
@@ -23,10 +23,10 @@ sign in for the user. Tell them exactly this, then stop:
 > - **Plugin installed only in Claude Code (`/plugin install`):** run `/mcp`,
 >   choose `plugin:pod-tldr:Pod TLDR` and authenticate (or run
 >   `claude mcp login "plugin:pod-tldr:Pod TLDR"` in a terminal, then start a
->   new session). Your library page in claude.ai can't use this sign-in, so
->   also install the plugin in claude.ai, or add a custom connector there
->   (Settings, then Connectors) named exactly `Pod TLDR` with the address
->   `https://mcp.podtldr.app/mcp`.
+>   new session). Your library opens in claude.ai and the Claude apps, which
+>   can't use this sign-in, so also install the plugin in claude.ai, or add a
+>   custom connector there (Settings, then Connectors) named exactly
+>   `Pod TLDR` with the address `https://mcp.podtldr.app/mcp`.
 >
 > Then run `/library-setup` again.
 
@@ -36,12 +36,15 @@ connector's, `mcp__claude_ai_Pod_TLDR__…` or `mcp__<id>__…`, tell them to
 reconnect Pod TLDR in claude.ai: on the plugin's page under Customize,
 Plugins, or in Settings, Connectors) and stop.
 
-## 1b. Check the connector for the library page
+## 2. Check the connector for the library
 
-The library page runs in claude.ai, so it reaches the server only through
-Pod TLDR on the user's claude.ai account: the plugin's own connector when the
-plugin is installed in claude.ai, or a custom connector named exactly
-`Pod TLDR`. A Claude Code-only sign-in does not count.
+The library is a view that the Pod TLDR server sends with its `open_library`
+tool. claude.ai, the Claude desktop and mobile apps, ChatGPT and the Codex
+app show it; Claude Code shows the same tool's answer as a plain-text list.
+So the user browses the library in claude.ai or a Claude app, which reach the
+server only through Pod TLDR on their claude.ai account: the plugin's own
+connector when the plugin is installed in claude.ai, or a custom connector
+named exactly `Pod TLDR`. A Claude Code-only sign-in does not count.
 
 If the session has `mcp__claude_ai_Pod_TLDR__…` tools, or the Pod TLDR tools
 under a second, id-named server (`mcp__<id>__…`, as the Claude desktop app
@@ -49,76 +52,19 @@ shows connectors), it is there. Otherwise you cannot tell from here (Claude
 Code hides the connector when the plugin's own entry points at the same
 address), so tell the user:
 
-> Your library page needs Pod TLDR connected in claude.ai. If the plugin is
-> installed there, check that Pod TLDR is connected on its page (Customize,
-> Plugins, pod-tldr). If you installed the plugin only in Claude Code, install
-> it in claude.ai too, or add a custom connector in Settings, Connectors named
-> exactly `Pod TLDR` with the address `https://mcp.podtldr.app/mcp`.
+> Your library opens in claude.ai and the Claude apps, so it needs Pod TLDR
+> connected there. If the plugin is installed in claude.ai, check that Pod
+> TLDR is connected on its page (Customize, Plugins, pod-tldr). If you
+> installed the plugin only in Claude Code, install it in claude.ai too, or
+> add a custom connector in Settings, Connectors named exactly `Pod TLDR`
+> with the address `https://mcp.podtldr.app/mcp`.
 
-Then go on: the page can be published before the connector exists.
+Then go on. There is nothing to publish: the server sends the view each time
+it is opened, so it is always the latest one.
 
-## 2. Publish the library page
+## 3. Turn on the queue watcher
 
-If `get_settings` returned a `page_url`, the user already has a library page.
-Ask what to do with it, offering these options in this order:
-
-1. **Update existing library page in place (Recommended)**: republish the
-   plugin's latest page to the same link, so bookmarks and links already sent keep
-   working.
-2. **Keep existing as is**: leave the page unchanged. Skip to step 4.
-3. **Publish a new one**: a new page with a new link, saved in step 3. The
-   old page stays until the user deletes it.
-
-To update in place, first read the existing artifact with the Artifact tool
-(`action: "read"`, `url` set to `page_url`): a republish is refused without
-that read. If the read fails (the page was deleted, or this account cannot
-edit it), tell the user and offer to publish a new one instead. Otherwise
-follow the rest of this step, publishing with `url` set to `page_url` and
-the same `capabilities`, and leave out `icon` so the page keeps its own. The
-link does not change, so skip step 3.
-
-The page is bundled with the plugin. The Artifact tool only publishes files
-under the working directory or your scratchpad directory, so copy it first:
-
-```bash
-cp "${CLAUDE_PLUGIN_ROOT}/page/index.html" "<scratchpad>/pod-tldr-library.html"
-```
-
-Use your scratchpad directory for `<scratchpad>`, or the working directory if
-you have none. Read the whole copied file before publishing it.
-
-If the Artifact tool's quickstart has not run in this session, call it with
-`intent: "other"` first. Then publish the copy with the Artifact tool:
-
-- `file_path`: the copy
-- `icon`: `library`
-- `capabilities`, exactly:
-
-  ```json
-  {"mcp": {"servers": [{"server": "Pod TLDR", "tools": ["list_queue", "list_library", "get_summary", "enqueue", "delete_summary", "save_summary", "list_feed_episodes"]}]}, "sample": {}, "room": {}}
-  ```
-
-`list_feed_episodes` lets the page read a podcast feed the viewer pastes and
-offer its episodes to pick from. An existing page needs this republish (option
-1 above) before its feed picker works.
-
-`room` is only for the page's Summarize now button: it hands a `run_queue`
-request to the Claude conversation open beside the page, after the viewer
-confirms in claude.ai's own dialog. The page never gets device tokens.
-
-The page calls the connector by the name `Pod TLDR`, so it must match the
-connector's name in claude.ai exactly: the plugin's connector has that name,
-and a custom one must be given it. The artifact starts private to the
-user.
-
-## 3. Save the link
-
-Call `update_settings` with `page_url` set to the published artifact's URL.
-Other skills read it from there.
-
-## 4. Turn on the queue watcher
-
-Links added on the page wait in the queue until `/run-queue` runs on the
+Links added in the library wait in the queue until `/run-queue` runs on the
 user's own computer. Transcripts must be fetched there: YouTube blocks cloud
 servers, so a cloud routine cannot do it. The plugin's watcher checks the
 queue every 2 minutes with one small request and starts a headless
@@ -127,7 +73,7 @@ usage. The watcher is `${CLAUDE_PLUGIN_ROOT}/watcher/pod_tldr_watch.py`
 (Python 3.9+, standard library only); below, `WATCH` stands for
 `python3 "${CLAUDE_PLUGIN_ROOT}/watcher/pod_tldr_watch.py"`.
 
-### 4a. Check where this runs
+### 3a. Check where this runs
 
 If this session has no shell tool (Bash), it is a claude.ai chat and cannot
 install anything on the user's computer. A Claude Code cloud session has a
@@ -135,18 +81,18 @@ shell but is not the user's computer either: run
 `python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" --check`,
 which exits 3 there. In either case say: "The queue runs on your own
 computer. Run `/library-setup` once in Claude Code there to turn on the queue
-watcher." Then go to step 5, without creating a device token.
+watcher." Then go to step 4, without creating a device token.
 
 Otherwise run `WATCH status --json`. If `installed` is true, tell the user
 the watcher is already on (its `timer` and `last_result`), and ask whether to
-keep it, reinstall it or remove it. Keep: go to step 5. Reinstall: go on
-with 4b (it replaces the token). Remove: do 4d.
+keep it, reinstall it or remove it. Keep: go to step 4. Reinstall: go on
+with 3b (it replaces the token). Remove: do 3d.
 
-### 4b. Ask
+### 3b. Ask
 
 Ask: "Summarize queued links automatically on this computer? It checks every
 2 minutes and only starts Claude when something is waiting." If they say no,
-offer the schedule in 4c instead, or nothing.
+offer the schedule in 3c instead, or nothing.
 
 If they say yes:
 
@@ -177,9 +123,9 @@ If they say yes:
      `crontab -e`. Do not edit their crontab yourself. The new token is in
      place, so revoke the earlier token, if any.
    - `5`: Windows, not supported yet. Revoke only the new token and offer
-     4c.
+     3c.
    - `7`: a Claude Code cloud session. Revoke only the new token and say
-     what 4a says.
+     what 3a says.
    - `8`: the timer could not be started; the installer removed what it had
      written, the earlier watcher's files included. Show its message and
      revoke the new token and the earlier token, if any.
@@ -199,9 +145,9 @@ nobody watching, so it may run only the plugin's transcript script, read only
 the plugin's files and `~/.cache/pod-tldr/transcripts/`, and call the four
 queue tools. Headless runs use the Claude Code sign-in
 on this computer (renew it with `claude auth login`) and the Pod TLDR
-sign-in described in 4c. Its log is `~/.local/state/pod-tldr/watch.log`.
+sign-in described in 3c. Its log is `~/.local/state/pod-tldr/watch.log`.
 
-### 4c. A fixed schedule instead
+### 3c. A fixed schedule instead
 
 For users who prefer it, or where the watcher cannot run (Windows): each run
 is a full Claude session even when the queue is empty, so keep the interval
@@ -242,30 +188,30 @@ the step 1 sign-in does not help there. Only without a connector does the run
 use the step 1 sign-in. The watcher notices failed runs and waits longer
 between tries (up to an hour) rather than starting Claude every 2 minutes.
 
-### 4d. Remove the watcher
+### 3d. Remove the watcher
 
 Run `WATCH uninstall`. It removes the timer, the token file and the
 watcher's state, and prints the `token_id` it used. Call
 `revoke_device_token` with that id. If it printed none, call
 `list_device_tokens` and revoke the live token named for this computer.
 
-## 5. Reply
+## 4. Reply
 
-Give the page link and say:
+Say, in a few lines:
 
-- The first time the page calls Pod TLDR, claude.ai asks once to allow it.
-- The page needs Pod TLDR connected in claude.ai (step 1b); a Claude
-  Code-only sign-in does not cover it.
-- Paste a YouTube link on the page to queue it. With the watcher on, this
+- To open the library, ask in claude.ai or a Claude app (with Pod TLDR
+  connected there): "Open my Pod TLDR library". It shows the queue and the
+  summaries, and links can be added there. In Claude Code the same request
+  gives a plain-text list.
+- Paste a YouTube link in the library to queue it. With the watcher on, this
   computer summarizes it within a few minutes while it is awake; otherwise
-  `/run-queue` (or the schedule) does. It appears on the page within a minute
-  of being saved.
+  `/run-queue` (or the schedule) does. The library shows whether the watcher
+  has checked in recently.
 - Podcasts work too: paste a feed URL to pick an episode, or an episode's
   audio link. An episode whose feed has no transcript is transcribed on this
   computer with the user's own speech-to-text key (Groq for English, Alibaba
   DashScope for Chinese), read from `~/.config/pod-tldr/keys.env`; the
   plugin README says how to set it up. Without a key those episodes fail with
   a message saying so.
-- With the page open beside a Claude Code session (for example in the Claude
-  desktop app), the queue's Summarize now button asks that session to run
-  the queue right away, after claude.ai asks to confirm.
+- If they published a library page with an earlier version of the plugin (a
+  private claude.ai artifact), it is no longer updated and can be deleted.

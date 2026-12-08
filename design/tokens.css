@@ -1,5 +1,5 @@
 /* Pod TLDR design tokens: the source of truth for every Pod TLDR surface.
-   Copy the tokens a surface uses into its own stylesheet (the library page and the
+   Copy the tokens a surface uses into its own stylesheet (the library view and the
    server's consent pages can't import this file); tests/plugin/test_design_tokens.py checks
    that every copy keeps these exact values. See design/README.md. */
 

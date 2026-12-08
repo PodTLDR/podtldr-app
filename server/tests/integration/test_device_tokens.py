@@ -7,6 +7,8 @@ import hashlib
 
 import httpx
 import pytest
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 
 from .conftest import SUMMARY
@@ -214,6 +216,13 @@ async def test_open_library_shows_queue_library_and_watcher(new_user, server, vi
     assert out["library"]["total"] == 1
     assert out["watcher"]["name"] == "desk" and out["watcher"]["last_seen_at"]
     assert "token" not in out["watcher"]
+    # Clients that show no views read the same as text.
+    async with Client(StreamableHttpTransport(user.mcp_url, auth=user.token)) as c:
+        raw = await c.call_tool("open_library", {"limit": 5})
+    text = raw.content[0].text
+    assert text.startswith("Pod TLDR library: 1 summary.\nQueue: 1 waiting.\n")
+    assert '"desk" last checked in' in text
+    assert raw.structured_content["library"]["total"] == 1
 
     # A revoked watcher is not shown.
     await user.call("revoke_device_token", token_id=made["device_token"]["token_id"])

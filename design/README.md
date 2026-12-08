@@ -1,6 +1,6 @@
 # Pod TLDR design system
 
-One look for every Pod TLDR surface: the library view (`server/src/summarizer_mcp/view/library.html`), the old library page (`plugins/pod-tldr/page/index.html`), the server's sign-in and consent page, and its privacy and terms pages (`server/src/summarizer_mcp/static/`), and the podtldr.app homepage (`site/`). The library redesign canvas these rules come from is [Pod TLDR library redesign](https://claude.ai/artifact/4MdgZaMUtaSyN1Kd2AbFT1).
+One look for every Pod TLDR surface: the library view (`server/src/summarizer_mcp/view/library.html`), the server's sign-in and consent page, and its privacy and terms pages (`server/src/summarizer_mcp/static/`), and the podtldr.app homepage (`site/`). The library redesign canvas these rules come from is [Pod TLDR library redesign](https://claude.ai/artifact/4MdgZaMUtaSyN1Kd2AbFT1).
 
 | File | What it is |
 |---|---|
@@ -41,7 +41,7 @@ Every text pair passes WCAG AA (4.5:1) in both themes. Ratings are told apart by
 
 ## Type
 
-**Geist** for everything, **Geist Mono** for counts, clock times, durations and keyboard keys (`font-variant-numeric: tabular-nums`). The old library page loads both from Google Fonts. The server pages can't, because their security policy allows no outside fonts, so the server serves its own copies (`server/src/summarizer_mcp/static/vendor/geist-*.woff2`, Latin, variable weight, SIL Open Font License); the library view loads the same files from `/view/fonts/`. Anything outside Latin falls back to the system UI font.
+**Geist** for everything, **Geist Mono** for counts, clock times, durations and keyboard keys (`font-variant-numeric: tabular-nums`). The server pages and the library view can't load them from Google Fonts, because their security policy allows no outside fonts, so the server serves its own copies (`server/src/summarizer_mcp/static/vendor/geist-*.woff2`, Latin, variable weight, SIL Open Font License); the library view loads the same files from `/view/fonts/`. Anything outside Latin falls back to the system UI font.
 
 | Role | Size / weight | Notes |
 |---|---|---|

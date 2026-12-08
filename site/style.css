@@ -1,7 +1,7 @@
 /* The podtldr.app homepage. Styled from the Pod TLDR design system (design/README.md);
    the token values below are copies of design/tokens.css and are checked against it by
-   tests/plugin/test_design_tokens.py. The sample summary card copies the library page's
-   summary view (plugins/pod-tldr/page/index.html). Geist is served from fonts/ (Latin
+   tests/plugin/test_design_tokens.py. The sample summary card copies the library view's
+   summary screen (server/src/summarizer_mcp/view/library.html). Geist is served from fonts/ (Latin
    only; other scripts fall back to the system font), so the page loads nothing from
    other hosts. */
 @font-face { font-family: Geist; src: url("/fonts/geist-5.3.0-latin-wght.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
@@ -85,7 +85,7 @@ header.top { background: var(--hero); }
   .hero-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* Sample summary card: the library page's summary view, in miniature. */
+/* Sample summary card: the library view's summary screen, in miniature. */
 .sample { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08); }
 .sample-label { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
 .sample-head { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 14px; align-items: start; margin-bottom: 14px; }

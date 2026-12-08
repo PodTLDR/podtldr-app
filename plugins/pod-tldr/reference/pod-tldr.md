@@ -4,7 +4,8 @@ The queue and the summary library live on the Pod TLDR server
 (`https://mcp.podtldr.app/mcp`). The plugin ships an entry for it, named
 `Pod TLDR`. Installed in claude.ai, the plugin brings it as a connector on the
 user's account; installed with `/plugin install`, it is a Claude Code entry
-(`plugin:pod-tldr:Pod TLDR` in `/mcp`). The library page reaches the server
+(`plugin:pod-tldr:Pod TLDR` in `/mcp`). The library is a view the server
+sends with its `open_library` tool; claude.ai and the Claude apps show it
 through Pod TLDR on the claude.ai account.
 
 ## Find the tools
@@ -88,8 +89,8 @@ Leave out `summaryLanguage`: the server fills it from the user's
 with `get_settings`) unless the user asks for another one; then pass
 `summaryLanguage` with that language's tag.
 
-Write plain text in every field: no Markdown and no links. The page builds the
-links from the item and the `time` values.
+Write plain text in every field: no Markdown and no links. The library view
+builds the links from the item and the `time` values.
 
 `topics`, `format`, `level`, `shelfLife`, `people`, `resources` and `quotes`
 come from the transcript, so they mean the same on every platform. `list_library`
