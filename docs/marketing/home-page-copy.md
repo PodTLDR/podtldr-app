@@ -10,7 +10,7 @@ Changes in the 2026-12-08 review:
 - The watch / skim / skip verdict is featured. Every summary has one, and it is the "Read, then decide" payoff.
 - The hero rotates three sample summaries (HTML/CSS, generic made-up channels), one per verdict. The first shows a clickbait title struck through, then what Pod TLDR says it's really about; the other two have plain titles. "See a sample summary" scrolls to them.
 - Under the headline there is no blurb, just two highlights: it's free (it runs on the user's own Claude plan; Pod TLDR charges nothing) and it works inside Claude.
-- Page order: hero, How it works, Install, the problem, Who it's for, then Why Pod TLDR last.
+- Page order: hero, How it works, Install, the problem, Who it's for, then Why I built this last.
 - "No new subscription" applies to YouTube only. Podcast episodes without a feed transcript will need the user's own speech-to-text key, so the page doesn't claim it for podcasts.
 - "Works wherever you use Claude" became "claude.ai, the desktop app and Claude Code", with the exact install steps.
 - The coming-soon strip drops ChatGPT.
@@ -71,22 +71,15 @@ Three made-up videos, one per verdict, rotating every 8 seconds. Only the first 
 
 ---
 
-## Why Pod TLDR
+## Why I built this
 
-**Works in the Claude you already use.**
-There's no new app and no new subscription to manage for YouTube. Pod TLDR runs inside Claude, alongside the chats you're already having: claude.ai, the desktop app and Claude Code.
+Replaced the "Why Pod TLDR" feature cards on 2026-12-08 with a personal note from the maker, in the first person.
 
-**Built for skimming.**
-Verdict and bottom line first, then ideas ranked, then chapters. You can get the gist in about 30 seconds and the detail in three minutes.
+YouTube and podcasts have always been one of the main ways I keep learning. In the age of AI, there's more to keep up with than ever: new episodes come out every day, sometimes every hour. I no longer have time for every one- or two-hour talk, and too often I've given that time to a clickbait title that didn't deliver.
 
-**Every chapter links to the moment.**
-A summary isn't meant to replace the video. It's how you find the 12 minutes worth watching.
+So I built Pod TLDR to help myself. I hope you find it useful too.
 
-**Your library, your way.**
-Summaries pile up in a private library you can browse and search. The library page is your own page in claude.ai: ask Claude to change the layout or what each summary covers, and it will.
-
-**Take it further.**
-A summary is a starting point. Claude can read your library, so ask it to turn this week's summaries into a Friday reading digest, compare what three guests said about interest rates, or pull every book that got recommended into a list.
+It's a weekend project and still very experimental. Have feedback? Email me at info@podtldr.app.
 
 ---
 
