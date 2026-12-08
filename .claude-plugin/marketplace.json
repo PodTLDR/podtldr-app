@@ -1,12 +1,12 @@
 {
   "name": "pod-tldr",
   "owner": {
-    "name": "PodTLDR"
+    "name": "Pod TLDR"
   },
   "plugins": [
     {
       "name": "pod-tldr",
-      "displayName": "Pod TL;DR",
+      "displayName": "Pod TLDR",
       "source": "./plugins/pod-tldr",
       "description": "Paste a YouTube URL and get highlights and key takeaways."
     }

@@ -1,4 +1,4 @@
-# Local development stack for the summarizer MCP server.
+# Local development stack for the Pod TLDR MCP server.
 # Start with:  supabase start   (from the repo root; see server/README.md)
 project_id = "summarizer"
 
