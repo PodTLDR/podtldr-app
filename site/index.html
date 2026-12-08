@@ -33,13 +33,14 @@
         <h1 id="headline">Know what's in it before you give it an hour.</h1>
         <ul class="points">
           <li><strong>Free.</strong> It runs on your own Claude plan.</li>
-          <li><strong>Works inside Claude.</strong> Summaries are made in Claude Code, and your library opens in claude.ai and the desktop app. No new app to learn.</li>
+          <li><strong>Works inside Claude.</strong> No new app to learn.</li>
         </ul>
         <div class="ctas">
           <a class="btn primary" href="#install">Add Pod TLDR to Claude</a>
           <a class="btn" href="#sample">See a sample summary</a>
         </div>
         <p class="soon"><strong>Podcasts are next.</strong> YouTube works today.</p>
+        <p class="maker">A weekend project I built for myself. <a href="#why">Read why</a></p>
       </div>
 
       <div class="sample" id="sample" aria-roledescription="carousel" aria-label="Sample summaries">
@@ -135,17 +136,30 @@
   </section>
 
   <div class="wrap">
+    <section aria-labelledby="get">
+      <h2 id="get">What you get</h2>
+      <p class="prose">Pod TLDR reads the transcript for you. In a couple of minutes you get:</p>
+      <ul class="features">
+        <li><strong>A verdict: watch, skim or skip.</strong> Whether the full video is worth your time.</li>
+        <li><strong>The bottom line:</strong> what the video actually argues, in a sentence or two.</li>
+        <li><strong>Key ideas, ranked:</strong> the points worth remembering, most important first.</li>
+        <li><strong>Linked chapters:</strong> timestamps that open the video at that moment, so you watch only the part you care about.</li>
+      </ul>
+      <p class="prose">Every summary is saved to your own library, so you can come back to it later.</p>
+    </section>
+
     <section aria-labelledby="how">
       <h2 id="how">How it works</h2>
       <ol class="steps">
-        <li class="card"><span class="step-n">1</span><h3>Add Pod TLDR to Claude</h3><p>Install the plugin and sign in, in claude.ai, the desktop app or Claude Code.</p></li>
+        <li class="card"><span class="step-n">1</span><h3>Install the plugin</h3><p>Add Pod TLDR to Claude and sign in. The <a href="#install">steps are below</a>.</p></li>
         <li class="card"><span class="step-n">2</span><h3>Paste a link</h3><p>Drop a YouTube link into Claude Code, or queue a batch on your library page and Claude Code works through it.</p></li>
-        <li class="card"><span class="step-n">3</span><h3>Read, then decide</h3><p>Check the verdict, skim the summary, jump to the chapters you want, or skip the video with no regrets.</p></li>
+        <li class="card"><span class="step-n">3</span><h3>Read, then decide</h3><p>Go by the verdict: watch it, jump to the one chapter that matters, or skip it with no regrets.</p></li>
       </ol>
     </section>
 
     <section aria-labelledby="install-title" id="install">
       <h2 id="install-title">Add Pod TLDR to Claude</h2>
+      <p class="prose intro"><strong>Summarizing runs in Claude Code</strong>, which reads transcripts on your own computer, so install Pod TLDR there. Add it to claude.ai or the desktop app too, to browse your library and queue links. The <a href="https://github.com/PodTLDR/podtldr-app#readme">README</a> has the details.</p>
       <div class="grid two">
         <div class="card">
           <h3>claude.ai or the Claude desktop app</h3>
@@ -162,31 +176,12 @@
           <p>Then run <code>/mcp</code>, choose <code>plugin:pod-tldr:Pod TLDR</code> and sign in. Run <code>/library-setup</code> to publish your library page.</p>
         </div>
       </div>
-      <p class="prose"><strong>Summarizing runs in Claude Code.</strong> Transcripts are read on your own computer, so install Pod TLDR there too. In claude.ai and the desktop app you browse your library and queue links. The <a href="https://github.com/PodTLDR/podtldr-app#readme">README</a> has the details.</p>
-    </section>
-
-    <section aria-labelledby="problem">
-      <h2 id="problem">Too much to watch, and the titles don't help</h2>
-      <p class="prose">The best interviews on AI, markets and engineering run 40 minutes to three hours. The titles are built to make you click, not to tell you what's inside. So you either lose an evening to the wrong episode, or you skip the one that mattered.</p>
-      <p class="prose">Pod TLDR reads the transcript for you. In a couple of minutes you get:</p>
-      <ul class="features">
-        <li><strong>A verdict: watch, skim or skip.</strong> Whether the full video is worth your time.</li>
-        <li><strong>The bottom line:</strong> what the video actually argues, in a sentence or two.</li>
-        <li><strong>Key ideas, ranked:</strong> the points worth remembering, most important first.</li>
-        <li><strong>Linked chapters:</strong> timestamps that open the video at that moment, so you watch only the part you care about.</li>
-      </ul>
-      <p class="prose">Every summary is saved to your own library, so you can come back to it later.</p>
-    </section>
-
-    <section aria-labelledby="who">
-      <h2 id="who">Who it's for</h2>
-      <p class="prose">People who use Claude every day and follow more than they have time to watch: long-form podcasts and interviews on the economy, finance, AI, tech, programming and engineering.</p>
     </section>
 
     <section aria-labelledby="why">
       <h2 id="why">Why I built this</h2>
-      <p class="prose">YouTube and podcasts have always been one of the main ways I keep learning. In the age of AI, there's more to keep up with than ever: new episodes come out every day, sometimes every hour. I no longer have time for every one- or two-hour talk, and too often I've given that time to a clickbait title that didn't deliver.</p>
-      <p class="prose">So I built Pod TLDR to help myself. I hope you find it useful too.</p>
+      <p class="prose">YouTube and podcasts have always been one of the main ways I keep learning about AI, markets and engineering. In the age of AI, there's more to keep up with than ever: new episodes come out every day, sometimes every hour. I no longer have time for every one- or two-hour talk, and too often I've given that time to a clickbait title that didn't deliver.</p>
+      <p class="prose">So I built Pod TLDR for myself, to know what's in an episode before I give it an hour. If you also follow more long talks than you have time for, I hope you find it useful too.</p>
       <p class="prose">It's a weekend project and still very experimental. Have feedback? Email me at <a href="mailto:info@podtldr.app">info@podtldr.app</a>.</p>
     </section>
   </div>
