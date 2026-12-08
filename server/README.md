@@ -25,6 +25,17 @@ A remote MCP server that owns the queue and the library of summaries. It stores 
 | `create_device_token` | yes | Make a token for the queue watcher on one computer. Returned once; only its SHA-256 hash is stored. At most 10 live tokens. |
 | `list_device_tokens` | no | Your device tokens, without their secrets: name, created, last used, revoked. |
 | `revoke_device_token` | yes, destructive | Revoke a device token for good. |
+| `open_library` | no | Show the library view (below): the first page of your library, your queue, and the queue watcher that asked most recently. A client that shows no views gets the same data as text. |
+
+Every tool carries `readOnlyHint`, `destructiveHint` and `openWorldHint`: ChatGPT requires all three, and Codex runs a tool unattended only when they say it is safe.
+
+### The library view
+
+`open_library` is linked to an [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) view, the `ui://pod-tldr/library.html` resource (`text/html;profile=mcp-app`, source in `src/summarizer_mcp/view/library.html`). Clients that show views (claude.ai and the Claude apps, ChatGPT, VS Code) render it in the chat; Claude Code and the Codex CLI don't. The view has the queue (retry, remove), the library (list or grid, All / New / Watch / Skim / Skip, search, channel, topic and format filters), each summary with time links, and an add bar that queues a link or opens a podcast feed's episode picker.
+
+The view never talks to this server directly. Every read and write is a `tools/call` it asks its host to make, so it uses the host's own sign-in, and the host's request reaches `/mcp` from the host's backend. Its declared CSP (`_meta.ui.csp`) allows images from `i.ytimg.com` and fonts from this server, nothing else; podcast artwork from other hosts is blocked by that policy, and the drawn tile shows instead. The fonts are served at `/view/fonts/<name>` with `Access-Control-Allow-Origin: *`: a font request carries the view's sandbox origin, which the Host/Origin guard would refuse, so for a `GET` or `HEAD` under that path alone the `Origin` header is dropped before the guard (the Host check still applies).
+
+The queue still runs on the user's own computer. The view shows whether a queue watcher has asked recently (from its device token's `last_used_at`), and in the Codex app, where the chat has a shell, offers Summarize now, which asks the chat to run the queue (`ui/message`).
 
 A device token can do one thing: `GET /watch/pending` with `Authorization: Bearer ptd_…` answers `{"pending": n}`, the number of your entries that `claim_next` would hand out now (`queued`, or `processing` with an expired lease). The plugin's queue watcher asks this every couple of minutes and starts a headless `/run-queue` only when it is above zero. The route sits outside `/mcp`, so it checks the token itself: 401 for a missing, malformed, unknown or revoked token, 503 when the database does not answer, 429 after `WATCH_RATE_PER_MINUTE` calls (default 30) in a minute from one address (with `FORWARDED_ALLOW_IPS=*`, the last `X-Forwarded-For` entry, which Google's front end appends; the caller writes the first ones), `Cache-Control: no-store` always. A user's sign-in token is not accepted there. An unknown token costs one indexed read and no write; a known one records `last_used_at` at most once a minute.
 
@@ -188,6 +199,7 @@ server/
     store.py       database calls through PostgREST
     models.py      input and output shapes, summary normaliser
     resolver/      link providers: youtube (full), planned platforms (matching only)
+    view/          the library view (MCP Apps), served as ui://pod-tldr/library.html
     static/        consent page; supabase-js 2.120.0 and the Geist 5.3.0 fonts vendored from npm, not loaded from a CDN
   tests/unit/           resolver and validation
   tests/integration/    two users against the local stack

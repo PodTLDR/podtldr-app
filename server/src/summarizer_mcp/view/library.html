@@ -1,0 +1,1567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pod TLDR Library</title>
+<style>
+/* Geist and Geist Mono, inlined by the server (app.py) from static/vendor, so the view loads no fonts from elsewhere. */
+/*@FONTS@*/
+/* VOICE: a calm reading tool, not a control panel; no plumbing talk.
+   IDEA: a video and podcast shelf: paste a link, watch it move through the queue, triage what landed.
+   PICTURE: the library itself, with what's in progress on top.
+   COLOUR and TYPE: Forest green on warm paper (mint on near-black in dark); Geist, Geist Mono for counts and clock times.
+   LAYOUT: add bar, then queue, then a triaged, searchable library; each summary is its own screen. */
+:root {
+  --bg: #f6f5f0; --surface: #fffefa; --sunken: #eceae3; --ink: #1b1f1c; --muted: #5e655f; --line: #e3e1d8;
+  --accent: #2a6f51; --accent-ink: #ffffff; --accent-text: #21573f; --accent-soft: #e3f1e9; --hero: #e1ebe4;
+  --warn-bg: #f6ead2; --warn-ink: #6b4a0e; --err: #b42318; --err-soft: #fbe7e4;
+  --skim: #7a5310; --skim-soft: #f6ead2; --skip: #5e655f; --skip-soft: #eceae3;
+  --font-body: Geist, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111412; --surface: #181c19; --sunken: #262b27; --ink: #e8ebe6; --muted: #9da59f; --line: #272c28;
+    --accent: #5cc493; --accent-ink: #08180f; --accent-text: #7fd6ab; --accent-soft: #173025; --hero: #17251d;
+    --warn-bg: #33290f; --warn-ink: #e9c37a; --err: #ff8a7d; --err-soft: #3a1a17;
+    --skim: #e9c37a; --skim-soft: #33290f; --skip: #9da59f; --skip-soft: #262b27;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111412; --surface: #181c19; --sunken: #262b27; --ink: #e8ebe6; --muted: #9da59f; --line: #272c28;
+  --accent: #5cc493; --accent-ink: #08180f; --accent-text: #7fd6ab; --accent-soft: #173025; --hero: #17251d;
+  --warn-bg: #33290f; --warn-ink: #e9c37a; --err: #ff8a7d; --err-soft: #3a1a17;
+  --skim: #e9c37a; --skim-soft: #33290f; --skip: #9da59f; --skip-soft: #262b27;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; min-width: 0; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 16px/1.55 var(--font-body); overflow-x: clip; }
+h1, h2, h3 { text-wrap: balance; margin: 0; font-weight: 600; }
+p { margin: 0; }
+a { color: var(--accent-text); }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.clamp1, .clamp2 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.clamp1 { -webkit-line-clamp: 1; }
+.clamp2 { -webkit-line-clamp: 2; }
+
+.app { max-width: 980px; margin: 0 auto; padding: 0 20px 80px; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 0 10px; }
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand svg { flex: none; }
+.top h1 { font-size: 18px; font-weight: 650; letter-spacing: -0.015em; line-height: 1.2; }
+.top .sub { font-size: 13px; color: var(--muted); }
+
+.btn { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 0 14px; min-height: 44px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.btn:hover { border-color: var(--muted); }
+.btn:disabled { opacity: 0.55; cursor: default; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.ghost { background: transparent; border-color: transparent; }
+.btn.ghost:hover { border-color: var(--line); }
+.btn.danger { color: var(--err); }
+.btn.small { min-height: 36px; padding: 0 11px; font-size: 14px; border-radius: 9px; }
+
+/* Settings menu */
+.menu { position: relative; }
+.menu > summary { list-style: none; }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(320px, 86vw); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; box-shadow: 0 10px 30px rgba(0,0,0,0.12); display: flex; flex-direction: column; gap: 12px; font-size: 0.92rem; }
+.menu-note { color: var(--muted); }
+code { font-family: var(--font-mono); font-size: 0.86em; background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; }
+.conn { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+
+/* Add bar */
+.addbar { position: sticky; top: 0; z-index: 10; background: var(--bg); padding: 8px 0 12px; }
+.add { display: flex; gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 6px; }
+.add:focus-within { border-color: var(--accent); }
+.add input { flex: 1; border: 0; background: transparent; padding: 8px 10px; font-size: 16px; outline: none; }
+.status { font-size: 0.9rem; color: var(--muted); padding: 8px 4px 0; }
+.status.error { color: var(--err); }
+.status:empty { display: none; }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.dup { margin-top: 10px; padding: 10px 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.dup .grow { flex: 1 1 200px; }
+.dup .t { font-weight: 600; line-height: 1.3; }
+.dup .m { font-size: 0.85rem; color: var(--muted); }
+
+.feed { margin-top: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.feed .fhead { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+.feed .fhead .t { font-weight: 600; line-height: 1.3; }
+.feed ul { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow-y: auto; }
+.feed li { display: flex; gap: 10px; align-items: center; padding: 8px 0; }
+.feed li + li { border-top: 1px solid var(--line); }
+.feed li .grow { flex: 1 1 200px; display: flex; flex-direction: column; gap: 2px; }
+.feed li .m { font-size: 0.85rem; color: var(--muted); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+/* Sections */
+.sec { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.sec-head h2 { font-size: 15px; color: var(--muted); font-weight: 600; }
+.sec-head h2 .mono { font-weight: 500; margin-left: 4px; }
+.foot { font-size: 13px; color: var(--muted); }
+.lib { margin-top: 28px; gap: 10px; }
+.lib > .sec-head h2 { font-size: 22px; color: var(--ink); letter-spacing: -0.015em; }
+
+/* Thumbnail: YouTube's own image, derived from the video ID. The drawn tile underneath
+   shows for other links, and when the image can't load. */
+.thumb { position: relative; flex: none; width: 160px; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 1rem; letter-spacing: 0.02em; background: var(--sunken); }
+.thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.thumb.sm { width: 72px; border-radius: 7px; font-size: 0.8rem; }
+.thumb.full { width: 100%; border-radius: 0; }
+
+/* In progress */
+.qlist { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.qrow { display: flex; gap: 12px; align-items: center; padding: 10px 12px; flex-wrap: wrap; }
+.qrow + .qrow { border-top: 1px solid var(--line); }
+.qmain { flex: 1 1 280px; display: flex; gap: 12px; align-items: center; }
+.qbody { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.qtitle { font-weight: 500; line-height: 1.3; }
+.qstate { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 7px; }
+.qstate.failed { color: var(--err); }
+.qacts { display: flex; gap: 6px; flex-wrap: wrap; }
+.ring { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--muted); }
+.ring.now { border-color: var(--accent); background: conic-gradient(var(--accent) 0 50%, transparent 0); }
+.ring.bad { border: 0; background: var(--err); color: var(--bg); font-size: 10px; font-weight: 700; display: grid; place-items: center; }
+@media (prefers-reduced-motion: no-preference) { .ring.now { animation: spin 1.4s linear infinite; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Library */
+.tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: none; }
+.tab { flex: none; display: inline-flex; gap: 7px; align-items: center; min-height: 44px; padding: 10px 12px 11px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; background: none; font-weight: 500; color: var(--muted); cursor: pointer; }
+.tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+.tab .n { font: 500 12px/1 var(--font-mono); padding: 3px 6px; border-radius: 999px; background: var(--sunken); color: var(--muted); }
+.tab.new .n { background: var(--accent); color: var(--accent-ink); }
+.tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.tools select, .search input { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-height: 44px; font-size: 16px; }
+.search { flex: 1 1 240px; position: relative; display: block; }
+.search input { width: 100%; padding-right: 40px; }
+.search kbd { position: absolute; right: 10px; top: 11px; font: 12px/1.5 var(--font-mono); color: var(--muted); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; background: var(--bg); }
+.tools select { flex: 0 1 200px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface); }
+.seg button { border: 0; min-height: 42px; padding: 0 12px; font-size: 14px; font-weight: 500; cursor: pointer; background: transparent; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--sunken); color: var(--ink); }
+.group-h { padding: 18px 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.shelf { list-style: none; margin: 0; padding: 0; }
+.shelf > li { border-top: 1px solid var(--line); }
+.vrow { width: 100%; display: flex; gap: 16px; align-items: flex-start; padding: 14px 6px; border: 0; background: none; text-align: left; cursor: pointer; border-radius: 10px; }
+.vrow:hover { background: var(--surface); }
+.vtext { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.vchan { font-size: 13px; color: var(--muted); }
+.vtitle { font-weight: 600; font-size: 17px; line-height: 1.3; letter-spacing: -0.005em; }
+.vgist { font-size: 15px; color: var(--muted); max-width: 72ch; }
+.vfoot { display: flex; gap: 8px; align-items: center; margin-top: 5px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.newdot { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--accent-text); font-weight: 500; }
+.newdot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.grid { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+.gcard { width: 100%; height: 100%; display: flex; flex-direction: column; padding: 0; overflow: hidden; text-align: left; cursor: pointer; border-radius: 13px; }
+.gcard:hover { border-color: var(--muted); }
+.gcard .gbody { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 5px; flex: 1; width: 100%; }
+.gcard .vtitle { font-size: 15px; }
+.gcard .vfoot { margin-top: auto; }
+.empty { color: var(--muted); font-size: 0.95rem; padding: 28px 18px; text-align: center; }
+#more { align-self: center; }
+
+.badge { display: inline-flex; align-self: flex-start; align-items: center; border-radius: 999px; padding: 2px 9px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.badge.watch { background: var(--accent-soft); color: var(--accent-text); }
+.badge.skim { background: var(--skim-soft); color: var(--skim); }
+.badge.skip { background: var(--skip-soft); color: var(--skip); }
+.badge.lg { font-size: 14px; padding: 3px 12px; }
+
+/* Summary */
+.dbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 8px 0; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
+.dbar .ttl { flex: 1; font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero { margin: 4px -20px 0; padding: 26px 20px 24px; background: linear-gradient(180deg, var(--hero), var(--bg)); border-radius: 0 0 22px 22px; display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 26px; align-items: end; }
+.poster { position: relative; display: block; border-radius: 14px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.18); }
+.poster .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 56px; height: 56px; border-radius: 50%; background: rgba(0,0,0,0.55); display: grid; place-items: center; z-index: 1; }
+.hero .chan { font-size: 14px; color: var(--muted); font-weight: 500; }
+.hero h2 { margin: 4px 0 8px; font-size: clamp(1.5rem, 3.4vw, 2.1rem); line-height: 1.1; letter-spacing: -0.02em; font-weight: 650; overflow-wrap: anywhere; }
+.hero .meta { font-size: 14px; color: var(--muted); }
+.hero .row { margin-top: 14px; gap: 8px; }
+.detail { display: flex; flex-direction: column; }
+.bl { margin-top: 26px; display: flex; flex-direction: column; gap: 10px; }
+.bl .lead { font-size: 20px; line-height: 1.5; letter-spacing: -0.005em; max-width: 66ch; }
+.bl .who { color: var(--muted); max-width: 68ch; }
+.flags { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; }
+.flag, .notice { background: var(--warn-bg); color: var(--warn-ink); border-radius: 10px; padding: 8px 12px; font-size: 15px; max-width: 72ch; }
+.notice { margin-top: 16px; }
+.dsec { margin-top: 32px; display: flex; flex-direction: column; gap: 12px; }
+.dsec > h3 { font-size: 19px; font-weight: 600; letter-spacing: -0.01em; }
+.ideas { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.ideas li { display: grid; grid-template-columns: 2em minmax(0, 1fr); gap: 4px 10px; max-width: 74ch; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.ideas .n { font: 600 15px/1.6 var(--font-mono); color: var(--accent-text); }
+.ideas strong { display: block; font-weight: 600; }
+.ideas .d { color: var(--muted); margin-top: 2px; }
+.tags { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 6px; }
+.tag { border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 4px 12px; min-height: 32px; font-size: 13px; cursor: pointer; }
+.tag:hover { border-color: var(--muted); color: var(--ink); }
+.refs { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; max-width: 68ch; }
+.refs .k { color: var(--muted); font-size: 0.85rem; }
+.quote { margin: 0; padding-left: 14px; border-left: 2px solid var(--line); max-width: 68ch; font-style: italic; }
+.quote cite { display: block; font-style: normal; font-size: 0.85rem; color: var(--muted); margin-top: 2px; }
+.timeline { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.timeline li { display: grid; grid-template-columns: 5.2em minmax(0, 1fr); gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.timeline .t { font-family: var(--font-mono); font-size: 14px; text-align: right; font-variant-numeric: tabular-nums; }
+.timeline .t a { text-decoration: underline dotted; text-underline-offset: 4px; }
+.timeline .t a:hover { text-decoration-style: solid; }
+.info { margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line); }
+.info > div { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); }
+.info dt { font-size: 13px; color: var(--muted); }
+.info dd { margin: 2px 0 0; font-weight: 500; overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+.pager { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin-top: 30px; }
+.pager button { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; min-height: 64px; text-align: left; cursor: pointer; }
+.pager button:hover { border-color: var(--muted); }
+.pager button.next { text-align: right; align-items: flex-end; grid-column: 2; }
+.pager small { color: var(--muted); font-size: 13px; }
+.pager kbd { font: 11px var(--font-mono); }
+.pager .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.more button { display: flex; gap: 12px; align-items: center; padding: 10px; text-align: left; cursor: pointer; border-radius: 12px; }
+.more button:hover { border-color: var(--muted); }
+.more .t { font-weight: 600; font-size: 14px; line-height: 1.3; }
+.more .m { font-size: 13px; color: var(--muted); }
+.more .thumb { width: 96px; }
+
+/* Toast */
+.toasts { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 40; display: flex; flex-direction: column; gap: 8px; width: min(440px, calc(100vw - 24px)); }
+.toast { background: var(--ink); color: var(--bg); border-radius: 12px; padding: 10px 10px 10px 14px; display: flex; align-items: center; gap: 10px; font-size: 0.92rem; box-shadow: 0 8px 24px rgba(0,0,0,0.2); }
+.toast span { flex: 1; overflow-wrap: anywhere; }
+.toast button { background: transparent; color: var(--bg); border: 1px solid currentColor; border-radius: 8px; padding: 6px 10px; cursor: pointer; font-weight: 600; min-height: 36px; }
+
+@media (max-width: 760px) {
+  .hero { grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .info { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .more { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .app { padding: 0 14px 72px; }
+  .top .sub { display: none; }
+  .hero { margin: 4px -14px 0; padding: 20px 14px; }
+  .thumb { width: 116px; border-radius: 8px; }
+  .vrow { gap: 12px; padding: 12px 0; }
+  .vtitle { font-size: 15px; }
+  .vgist { font-size: 14px; }
+  .add .btn { padding: 0 12px; }
+  .tools select { flex: 1 1 40%; }
+  .dbar .ttl { display: none; }
+  .pager { grid-template-columns: minmax(0, 1fr); }
+  .pager button.next { grid-column: auto; }
+  .timeline li { grid-template-columns: 4.4em minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .btn, .vrow, .gcard, .tab, .tag { transition: border-color 0.12s ease, background-color 0.12s ease, filter 0.12s ease; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#5fd39c"/><circle cx="16" cy="16" r="13.6" fill="#2f7d5b"/><path d="M9.5 13h13" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/><path d="M9.5 19h7.5" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/></svg>
+      <div>
+        <h1 id="home-title">Pod TLDR</h1>
+        <p class="sub">Your video and podcast summaries</p>
+      </div>
+    </div>
+    <div class="row">
+      <button class="btn small ghost" type="button" id="full" hidden>Full screen</button>
+      <details class="menu" id="menu">
+        <summary class="btn ghost">How it works</summary>
+        <div class="menu-pop">
+          <p class="menu-note">Links you add wait in the queue until your own computer summarizes them: it reads each transcript there, where YouTube allows it, and saves the summary here.</p>
+          <p class="menu-note">Claude Code or Codex on your computer does it when you ask it to run your Pod TLDR queue, and the queue watcher (turned on with library-setup) does it by itself every few minutes. claude.ai and ChatGPT can add links and read summaries, but can't run the queue.</p>
+        </div>
+      </details>
+    </div>
+  </header>
+
+  <!-- Library view -->
+  <div id="view-lib">
+    <div class="addbar" id="add-form" role="form" aria-label="Add a link">
+      <div class="add">
+        <input type="url" id="link" placeholder="Paste a YouTube link, or a podcast feed or episode" autocomplete="off" spellcheck="false" aria-label="Video, episode or podcast feed link">
+        <button class="btn primary" type="button" id="go">Summarize</button>
+      </div>
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+      <div class="notice conn" id="conn" role="status" hidden></div>
+      <div class="card dup" id="dup" hidden></div>
+      <div class="card feed" id="feed" hidden aria-label="Episodes in this feed"></div>
+    </div>
+
+    <section class="sec" id="queue-sec" hidden aria-label="In progress">
+      <div class="sec-head"><h2>In progress<span class="mono" id="queue-n"></span></h2>
+        <button class="btn small primary" type="button" id="run-now" hidden title="Ask this chat to summarize the waiting links on your computer"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>Summarize now</button></div>
+      <ul class="qlist" id="queue"></ul>
+      <p class="foot" id="queue-hint" hidden></p>
+    </section>
+
+    <section class="sec lib" aria-label="Library">
+      <div class="sec-head"><h2 id="lib-h">Library</h2></div>
+      <div class="tabs" id="tabs" role="tablist" aria-label="Triage" hidden></div>
+      <div class="tools" id="tools" hidden>
+        <label class="search"><span class="sr">Search the library</span>
+          <input type="search" id="q" placeholder="Search titles, channels, bottom lines"><kbd aria-hidden="true">/</kbd></label>
+        <select id="chan" aria-label="Filter by channel"></select>
+        <select id="topic" aria-label="Filter by topic"></select>
+        <select id="format" aria-label="Filter by format"></select>
+        <div class="seg" role="group" aria-label="Layout">
+          <button type="button" id="as-list" aria-pressed="true">List</button>
+          <button type="button" id="as-grid" aria-pressed="false">Grid</button>
+        </div>
+      </div>
+      <div id="shelf"></div>
+      <button class="btn small" type="button" id="more" hidden>Load more</button>
+      <p class="empty" id="lib-note">Loading your summaries…</p>
+    </section>
+  </div>
+
+  <!-- Summary view -->
+  <div id="view-detail" hidden>
+    <div class="dbar">
+      <button class="btn small ghost" type="button" id="back">← Library</button>
+      <span class="ttl" id="dbar-title"></span>
+      <button class="btn small" type="button" id="to-chapters" hidden>Chapters</button>
+      <a class="btn small primary" id="dbar-watch" target="_blank" rel="noopener">Open</a>
+    </div>
+    <article class="detail" id="detail"></article>
+  </div>
+</div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  // The view owns no data. It is an MCP Apps view (ui://pod-tldr/library.html) that the Pod TLDR
+  // server serves to every client that renders one, and it reaches the server only through the host
+  // it runs in (claude.ai, the Claude apps, ChatGPT, Codex …), with the host's own sign-in.
+  // Summaries are written on the user's own computer, which fetches the transcripts.
+  var QUEUE_POLL_MS = 30000;
+  var IDLE_QUEUE_POLL_MS = 120000;
+  var LIBRARY_POLL_MS = 120000;
+  var STOP_POLLING_AFTER_MS = 60 * 60000;   // an hour without anyone touching the view
+  var WATCHER_FRESH_MS = 10 * 60000;        // a watcher that asked within this long is on
+  var PAGE_SIZE = 30;
+  var RATINGS = { watch: "Worth watching", skim: "Skim it", skip: "Skip it" };
+  // The server's fixed choices (models.py). Labels are what the view shows.
+  var FORMATS = { interview: "Interview", conversation: "Conversation", lecture: "Lecture", tutorial: "Tutorial", news: "News",
+    review: "Review", commentary: "Commentary", debate: "Debate", panel: "Panel", documentary: "Documentary", story: "Story", other: "Other" };
+  var LEVELS = { intro: "Intro level", intermediate: "Intermediate", expert: "Expert level" };
+  var SHELF = { evergreen: "Evergreen", time_sensitive: "Time-sensitive" };
+  var ROLES = { host: "host", guest: "guest", speaker: "speaker", mentioned: "mentioned" };
+  var KINDS = { book: "book", paper: "paper", tool: "tool", product: "product", website: "website", other: "" };
+  var DATE_RE = /^\d{4}-\d{2}-\d{2}/;
+  var ID_RE = /^[A-Za-z0-9_-]{11}$/;
+  var LANG_RE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;   // the server's language-tag rule
+  // Asks the chat beside the view to run the queue. Plain words, so any host's agent can act on it.
+  var RUN_MESSAGE = "Run my Pod TLDR queue: summarize the links waiting in it.";
+
+  var state = { saved: [], extra: [], nextCursor: null, total: 0, queue: [], summaries: {},
+    loaded: false, queueLoaded: false, conn: null, stale: false, selected: null, view: "lib",
+    hiddenIds: {}, knownIds: null, filter: { q: "", chan: "", topic: "", format: "" }, tab: "all", layout: "list", order: [], navOrder: [],
+    topicView: null,   // with a topic or format chosen: the server's list of entries that match it
+    watcher: null };   // { name, seenAt } of the queue watcher that asked most recently
+  var host = { ready: false, caps: {}, info: {}, context: {} };
+  var lastTouch = Date.now();
+
+  var $ = function (id) { return document.getElementById(id); };
+  var linkEl = $("link"), statusEl = $("status");
+
+  function h(tag, attrs) {
+    var n = document.createElement(tag), k, v, i, kid;
+    if (attrs) for (k in attrs) {
+      v = attrs[k];
+      if (v == null || v === false) continue;
+      if (k === "class") n.className = v;
+      else if (k === "text") n.textContent = v;
+      else if (k.slice(0, 2) === "on") n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? "" : v);
+    }
+    for (i = 2; i < arguments.length; i++) {
+      kid = arguments[i];
+      if (kid == null || kid === false) continue;
+      if (Array.isArray(kid)) kid.forEach(function (x) { if (x) n.append(x); });
+      else n.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    }
+    return n;
+  }
+
+  /* ---------- the host bridge (MCP Apps: JSON-RPC over postMessage) ---------- */
+
+  var bridge = (function () {
+    var seq = 0, pending = {}, handlers = {};
+    function post(msg) { window.parent.postMessage(msg, "*"); }
+    window.addEventListener("message", function (ev) {
+      var m = ev.data;
+      if (ev.source !== window.parent || !m || typeof m !== "object" || m.jsonrpc !== "2.0") return;
+      if (m.method === undefined && m.id != null && pending[m.id]) {
+        var p = pending[m.id];
+        delete pending[m.id];
+        clearTimeout(p.timer);
+        if (m.error) p.reject({ code: "host_error", message: str(m.error.message, 300) });
+        else p.resolve(m.result);
+        return;
+      }
+      if (typeof m.method !== "string") return;
+      var fn = handlers[m.method];
+      if (m.id != null) {   // a request from the host: always answer it
+        Promise.resolve().then(function () { return fn ? fn(m.params || {}) : {}; }).then(function (r) {
+          post({ jsonrpc: "2.0", id: m.id, result: r || {} });
+        }, function (e) {
+          post({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: String((e && e.message) || e) } });
+        });
+      } else if (fn) {
+        try { fn(m.params || {}); } catch (e) { /* a bad notification must not stop the view */ }
+      }
+    });
+    return {
+      request: function (method, params, ms) {
+        var id = ++seq;
+        return new Promise(function (resolve, reject) {
+          pending[id] = { resolve: resolve, reject: reject, timer: setTimeout(function () {
+            delete pending[id];
+            reject({ code: "timeout" });
+          }, ms || 60000) };
+          post({ jsonrpc: "2.0", id: id, method: method, params: params || {} });
+        });
+      },
+      notify: function (method, params) { post({ jsonrpc: "2.0", method: method, params: params || {} }); },
+      on: function (method, fn) { handlers[method] = fn; }
+    };
+  })();
+
+  function payloadOf(result) {
+    if (!result || typeof result !== "object") return null;
+    if (result.structuredContent && typeof result.structuredContent === "object") return result.structuredContent;
+    var text = (Array.isArray(result.content) ? result.content : []).filter(function (c) { return c && c.type === "text"; })
+      .map(function (c) { return c.text; }).join("");
+    try { var p = JSON.parse(text); return p && typeof p === "object" ? p : null; } catch (e) { return null; }
+  }
+
+  function errorOf(result) {
+    var text = (Array.isArray(result && result.content) ? result.content : []).filter(function (c) { return c && c.type === "text"; })
+      .map(function (c) { return c.text; }).join(" ");
+    return { code: "tool_error", message: str(text, 300) };
+  }
+
+  // Every read and write goes through the host, which calls the Pod TLDR server with the user's sign-in.
+  function call(tool, input) {
+    if (!host.ready) return Promise.reject({ code: "no_host" });
+    return bridge.request("tools/call", { name: tool, arguments: input || {} }).then(function (r) {
+      if (r && r.isError) throw errorOf(r);
+      return payloadOf(r);
+    });
+  }
+
+  function openLink(url) {
+    if (!httpsUrl(url)) return;
+    var fallback = function () { try { window.open(url, "_blank", "noopener,noreferrer"); } catch (e) { /* blocked */ } };
+    if (host.ready && host.caps.openLinks) bridge.request("ui/open-link", { url: url }, 10000).then(function (r) { if (r && r.isError) fallback(); }, fallback);
+    else fallback();
+  }
+
+  /* ---------- pure helpers ---------- */
+
+  function parseVideoId(input) {
+    var s = String(input || "").trim(), u, hostname, id = null, m;
+    if (!s) return null;
+    if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+    try { u = new URL(/^https?:\/\//i.test(s) ? s : "https://" + s); } catch (e) { return null; }
+    hostname = u.hostname.toLowerCase().replace(/^(www\.|m\.|music\.)/, "");
+    if (hostname === "youtu.be") id = u.pathname.slice(1).split("/")[0];
+    else if (hostname === "youtube.com" || hostname === "youtube-nocookie.com") {
+      if (u.pathname === "/watch") id = u.searchParams.get("v");
+      else { m = u.pathname.match(/^\/(shorts|embed|live|v)\/([^/?#]+)/); if (m) id = m[2]; }
+    }
+    return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+  }
+
+  var TS = /^(?:\d{1,2}:)?\d{1,2}:\d{2}$/;
+  function toSeconds(t) {
+    if (!TS.test(t)) return null;
+    return t.split(":").reduce(function (acc, p) { return acc * 60 + parseInt(p, 10); }, 0);
+  }
+
+  function str(v, max) { return typeof v === "string" ? v.trim().slice(0, max) : ""; }
+  function pick(v, choices) { var k = str(v, 30).toLowerCase().replace(/[- ]/g, "_"); return Object.prototype.hasOwnProperty.call(choices, k) ? k : ""; }
+  function topicList(v) {
+    var out = [];
+    (Array.isArray(v) ? v : []).forEach(function (t) {
+      t = str(t, 40).toLowerCase().replace(/\s+/g, " ");
+      if (t && out.indexOf(t) < 0 && out.length < 6) out.push(t);
+    });
+    return out;
+  }
+
+  // The stored summary as the view shows it: only known fields, cut to the server's limits.
+  function normalize(d) {
+    if (!d || typeof d !== "object" || Array.isArray(d)) throw { code: "unreadable" };
+    var timeline = (Array.isArray(d.timeline) ? d.timeline : []).slice(0, 30).map(function (r) {
+      var t = str(r && r.time, 10);
+      return { time: TS.test(t) ? t : "", topic: str(r && r.topic, 300) };
+    }).filter(function (r) { return r.topic; });
+    var keyIdeas = (Array.isArray(d.keyIdeas) ? d.keyIdeas : []).slice(0, 12).map(function (r) {
+      return { idea: str(r && r.idea, 160), detail: str(r && r.detail, 700) };
+    }).filter(function (r) { return r.idea || r.detail; });
+    var flags = (Array.isArray(d.flags) ? d.flags : []).slice(0, 8).map(function (f) { return str(f, 400); }).filter(Boolean);
+    var rating = str(d.rating, 10).toLowerCase();
+    if (!RATINGS[rating]) rating = "";
+    var lang = str(d.summaryLanguage, 35);
+    var people = (Array.isArray(d.people) ? d.people : []).slice(0, 12).map(function (r) {
+      return { name: str(r && r.name, 100), role: pick(r && r.role, ROLES) };
+    }).filter(function (r) { return r.name; });
+    var resources = (Array.isArray(d.resources) ? d.resources : []).slice(0, 20).map(function (r) {
+      var t = str(r && r.time, 10);
+      return { name: str(r && r.name, 200), kind: pick(r && r.kind, KINDS), time: TS.test(t) ? t : "" };
+    }).filter(function (r) { return r.name; });
+    var quotes = (Array.isArray(d.quotes) ? d.quotes : []).slice(0, 3).map(function (r) {
+      var t = str(r && r.time, 10);
+      return { text: str(r && r.text, 300), speaker: str(r && r.speaker, 100), time: TS.test(t) ? t : "" };
+    }).filter(function (r) { return r.text; });
+    var published = str(d.publishedAt, 40);
+    return { bottomLine: str(d.bottomLine, 1800), timeline: timeline, keyIdeas: keyIdeas, verdict: str(d.verdict, 1200), rating: rating, flags: flags,
+      summaryLanguage: LANG_RE.test(lang) ? lang : "",
+      topics: topicList(d.topics), format: pick(d.format, FORMATS), level: pick(d.level, LEVELS), shelfLife: pick(d.shelfLife, SHELF),
+      people: people, resources: resources, quotes: quotes, publishedAt: DATE_RE.test(published) ? published : "" };
+  }
+
+  function summaryAsText(v, md) {
+    var s = v.summary, out = [];
+    out.push(md ? "# " + v.title : v.title, v.url, "");
+    if (s.rating) out.push((md ? "**" : "") + RATINGS[s.rating] + (md ? "**" : ""), "");
+    out.push(md ? "## Bottom line" : "Bottom line", s.bottomLine, "");
+    if (s.verdict) out.push(md ? "## Who should watch" : "Who should watch", s.verdict, "");
+    if (s.flags.length) { out.push(md ? "## Heads up" : "Heads up"); s.flags.forEach(function (f) { out.push("- " + f); }); out.push(""); }
+    if (s.keyIdeas.length) {
+      out.push(md ? "## Key ideas" : "Key ideas");
+      s.keyIdeas.forEach(function (r) { out.push("- " + (r.idea ? (md ? "**" + r.idea + "**: " : r.idea + ": ") : "") + r.detail); });
+      out.push("");
+    }
+    if (s.topics && s.topics.length) out.push((md ? "**Topics:** " : "Topics: ") + s.topics.join(", "), "");
+    if (s.people && s.people.length) {
+      out.push(md ? "## People" : "People");
+      s.people.forEach(function (r) { out.push("- " + r.name + (r.role ? " (" + r.role + ")" : "")); });
+      out.push("");
+    }
+    if (s.resources && s.resources.length) {
+      out.push(md ? "## Mentioned" : "Mentioned");
+      s.resources.forEach(function (r) { out.push("- " + (r.time ? r.time + " " : "") + r.name + (KINDS[r.kind] ? " (" + KINDS[r.kind] + ")" : "")); });
+      out.push("");
+    }
+    if (s.quotes && s.quotes.length) {
+      out.push(md ? "## Quotes" : "Quotes");
+      s.quotes.forEach(function (r) { out.push((md ? "> " : "") + "“" + r.text + "”" + (r.speaker ? " — " + r.speaker : "") + (r.time ? " (" + r.time + ")" : "")); });
+      out.push("");
+    }
+    if (s.timeline.length) {
+      out.push(md ? "## Chapters" : "Chapters");
+      s.timeline.forEach(function (r) {
+        var sec = toSeconds(r.time);
+        if (md && sec !== null) out.push("- [" + r.time + "](" + timeUrl(v, sec) + ") " + r.topic);
+        else out.push((r.time ? r.time + "  " : "- ") + r.topic);
+      });
+    }
+    return out.join("\n").trim();
+  }
+
+  function fmtDate(iso) {
+    var d = new Date(iso);
+    if (isNaN(d)) return "";
+    // A bare date is a calendar day, not UTC midnight: show that day wherever the viewer is.
+    var o = { day: "numeric", month: "short", year: "numeric" };
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) o.timeZone = "UTC";
+    return d.toLocaleDateString(undefined, o);
+  }
+
+  // A publish date: the server returns a day-only date as UTC midnight, so show that as the day too.
+  function fmtPublished(iso) {
+    var m = /^(\d{4}-\d{2}-\d{2})T00:00(?::00(?:\.0+)?)?(?:Z|\+00:00)$/.exec(iso);
+    return fmtDate(m ? m[1] : iso);
+  }
+
+  function ago(iso) {
+    var t = Date.parse(iso);
+    if (isNaN(t)) return "";
+    var m = Math.max(0, Math.round((Date.now() - t) / 60000));
+    if (m < 1) return "just now";
+    if (m < 60) return m + " min";
+    var hrs = Math.round(m / 60);
+    if (hrs < 48) return hrs + " h";
+    return fmtDate(iso);
+  }
+
+  function hashHue(s) {
+    var x = 0, i;
+    for (i = 0; i < s.length; i++) x = (x * 31 + s.charCodeAt(i)) >>> 0;
+    return x % 360;
+  }
+
+  function initials(s) {
+    var w = String(s || "").replace(/[^\p{L}\p{N}\s]/gu, " ").trim().split(/\s+/).filter(Boolean);
+    if (!w.length) return "";
+    return (w[0][0] + (w[1] ? w[1][0] : "")).toUpperCase();
+  }
+
+  // size: "sm" (queue, duplicates), "" (library rows), "full" (grid cards, the summary's poster).
+  function tile(v, size) {
+    var key = v.source || v.title || v.videoId, hue = hashHue(key);
+    return h("span", { class: "thumb" + (size ? " " + size : ""), "aria-hidden": "true",
+      style: "background:linear-gradient(135deg,hsl(" + hue + " 45% 36%),hsl(" + ((hue + 40) % 360) + " 50% 24%))" },
+      initials(v.source || v.title) || "▶", thumb(v, size === "full"));
+  }
+
+  // YouTube serves every video's thumbnail at an address built from its ID: mqdefault (320px, 16:9)
+  // and hqdefault (480px). Large tiles (grid cards, the summary's poster) take hqdefault from the ID;
+  // otherwise the server's thumbnail_url (any platform) first, then mqdefault, else the drawn tile.
+  // A host that blocks an image's address leaves the drawn tile showing.
+  function thumb(v, large) {
+    var yt = /^[\w-]{11}$/.test(v.videoId || "") ? "https://i.ytimg.com/vi/" + v.videoId + "/" : "";
+    var src = large && yt ? yt + "hqdefault.jpg" : thumbUrl(v.thumbUrl) || (yt && yt + "mqdefault.jpg");
+    if (!src) return null;
+    return h("img", { src: src, alt: "", loading: "lazy",
+      decoding: "async", referrerpolicy: "no-referrer", onerror: function () { this.remove(); } });
+  }
+
+  // It goes into <img src>: only an https:// address, never http:, data: or javascript:.
+  function thumbUrl(u) {
+    return typeof u === "string" && u.length <= 2048 && /^https:\/\/[^\s"'<>\\]+$/.test(u) ? u : "";
+  }
+
+  function badge(r, lg) { return r ? h("span", { class: "badge " + r + (lg ? " lg" : ""), text: RATINGS[r] }) : null; }
+
+  // "New" means summarized since this browser first opened the view, and not opened since.
+  // Kept in this browser where the host allows storage; otherwise it lasts until the view closes.
+  var SEEN_KEY = "pod-tldr-seen";
+  var seen = (function () {
+    try {
+      var x = JSON.parse(localStorage.getItem(SEEN_KEY) || "null");
+      if (x && typeof x.since === "string" && x.ids && typeof x.ids === "object") return x;
+    } catch (e) { /* storage blocked: keep it in memory */ }
+    return { since: new Date().toISOString(), ids: {} };
+  })();
+  function saveSeen() { try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch (e) { /* in memory only */ } }
+  saveSeen();
+  // ids maps an item to the summary time that was opened, so "Summarize again" makes it New again.
+  function isNew(v) {
+    var at = String(v.createdAt || ""), was = seen.ids[v.videoId];
+    return at > seen.since && was !== 1 && was !== at;
+  }
+  // Only summaries that can be New are recorded, so the record stays small.
+  function markSeen(v) { if (isNew(v)) { seen.ids[v.videoId] = String(v.createdAt); saveSeen(); } }
+
+  // Library groups by when each summary was written, in the viewer's own day.
+  var GROUPS = ["Today", "Yesterday", "This week", "Earlier"];
+  function groupOf(iso) {
+    var t = Date.parse(iso), n = new Date(), y = n.getFullYear(), m = n.getMonth(), d = n.getDate();
+    if (isNaN(t)) return "Earlier";
+    if (t >= new Date(y, m, d).getTime()) return "Today";
+    if (t >= new Date(y, m, d - 1).getTime()) return "Yesterday";
+    if (t >= new Date(y, m, d - 6).getTime()) return "This week";
+    return "Earlier";
+  }
+
+  function langName(tag) {
+    try { return new Intl.DisplayNames(undefined, { type: "language" }).of(tag) || tag; } catch (e) { return tag; }
+  }
+
+  function addedText(iso) {
+    var a = ago(iso);
+    if (!a) return "";
+    return "added " + (/^\d+ (min|h)$/.test(a) ? a + " ago" : a);
+  }
+
+  function watchUrl(id) { return "https://www.youtube.com/watch?v=" + id; }
+
+  // Where an item opens, in the platform's own words. A podcast feed has no platform of its own:
+  // its link is the episode's audio file (or its page), so it says what it does.
+  var PLATFORMS = { youtube: "YouTube", apple_podcasts: "Apple Podcasts", spotify: "Spotify", xiaoyuzhou: "Xiaoyuzhou", bilibili: "Bilibili" };
+  function openLabel(v) { return PLATFORMS[v.platform] ? "Open on " + PLATFORMS[v.platform] : "Play the episode"; }
+  // A link to a moment: YouTube takes &t=, an audio file takes a media fragment, #t=.
+  function timeUrl(v, sec) {
+    if (v.platform === "youtube") return v.url + "&t=" + sec + "s";
+    return v.url.split("#")[0] + "#t=" + sec;
+  }
+  function httpsUrl(u) { return typeof u === "string" && /^https:\/\/[^\s]+$/.test(u) && u.length <= 2048 ? u : ""; }
+  // What enqueue takes to name the item again: a YouTube link, or the podcast's own id (an episode link or audio link).
+  function itemLink(it) { return it.platform === "youtube" ? watchUrl(it.platform_id) : str(it.platform_id, 2048); }
+  var EPISODE_RE = /#guid=|\.(mp3|m4a|m4b|aac|ogg|oga|opus|wav|flac|mp4)(\?|#|$)/i;
+
+  // videoId is the view's key for an item: the YouTube video ID, or the server's item_id for anything else.
+  function fromLibrary(r) {
+    var it = r && r.item;
+    if (!it || typeof it !== "object") return null;
+    var yt = it.platform === "youtube" && ID_RE.test(it.platform_id || "");
+    var key = yt ? it.platform_id : /^[0-9a-f-]{36}$/.test(it.item_id || "") ? it.item_id : "";
+    var url = yt ? watchUrl(it.platform_id) : httpsUrl(it.url);
+    if (!key || !url || (!yt && it.platform === "youtube")) return null;
+    var kind = it.media_type === "audio" ? "audio" : "video";
+    return {
+      itemId: str(it.item_id, 64), videoId: key, url: url, platform: str(it.platform, 32), kind: kind, link: itemLink(it),
+      thumbUrl: thumbUrl(it.thumbnail_url),
+      title: str(it.title, 160) || (kind === "audio" ? "Untitled episode" : "Untitled video"), source: str(it.creator, 160),
+      createdAt: str(r.summarized_at, 40), rating: RATINGS[r.rating] ? r.rating : "",
+      bottomLine: str(r.bottom_line, 1800),
+      format: pick(r.format, FORMATS), topics: topicList(r.topics),
+      publishedAt: DATE_RE.test(str(it.published_at, 40)) ? str(it.published_at, 40) : ""
+    };
+  }
+
+  function fromQueue(e) {
+    var it = e && e.item;
+    if (!it || typeof it !== "object") return null;
+    var yt = it.platform === "youtube" && ID_RE.test(it.platform_id || "");
+    var pod = it.platform === "podcast";
+    return {
+      itemId: str(it.item_id, 64), videoId: yt ? it.platform_id : "", url: yt ? watchUrl(it.platform_id) : pod ? httpsUrl(it.url) : "",
+      link: yt || pod ? itemLink(it) : "", kind: it.media_type === "audio" ? "audio" : "video",
+      thumbUrl: thumbUrl(it.thumbnail_url),
+      status: ["processing", "failed"].indexOf(e.state) >= 0 ? e.state : "queued",
+      requestedAt: str(e.requested_at, 40), title: str(it.title, 160) || (yt ? "" : str(it.platform_id, 160)),
+      error: str(e.error, 300), stalled: e.lease_expired === true, hasSummary: e.has_summary === true
+    };
+  }
+
+  /* ---------- data ---------- */
+
+  function onError(err, section) {
+    var code = (err && err.code) || "host_error";
+    if (section === "queue") {
+      state.queueLoaded = true;
+      if (!state.loaded) state.stale = true;
+    } else if (!state.loaded) {
+      state.conn = { code: code, message: str(err && err.message, 300) };
+      state.loaded = true;
+    } else {
+      // Keep what is shown; it refreshes on its own.
+      state.stale = true;
+    }
+    renderAll();
+  }
+
+  function setLibrary(p) {
+    var list = (Array.isArray(p.entries) ? p.entries : []).map(fromLibrary).filter(Boolean);
+    var ids = {};
+    list.forEach(function (v) { ids[v.videoId] = true; });
+    // Announce summaries that arrived while the view was open.
+    if (state.knownIds) list.forEach(function (v) {
+      if (!state.knownIds[v.videoId]) toast("Summary ready: " + v.title, "Open", function () { openVideo(v.videoId); }, 8000);
+    });
+    // Merge: an item that moves up into the first page, or came from Load more, isn't new.
+    state.knownIds = Object.assign(state.knownIds || {}, ids);
+    state.saved = list;
+    state.extra = state.extra.filter(function (v) { return !ids[v.videoId]; });
+    state.total = typeof p.total === "number" ? p.total : list.length;
+    if (!state.extra.length) state.nextCursor = typeof p.next_cursor === "string" ? p.next_cursor : null;
+    state.loaded = true; state.stale = false; state.conn = null;
+    // Keep a chosen topic's list current too: new summaries with that tag, and edits.
+    if (state.topicView && !state.topicView.loading) fetchFiltered(false, true);
+  }
+
+  function setQueue(p) {
+    var before = {}, gone = false;
+    state.queue.forEach(function (q) { before[q.itemId] = q.status; });
+    state.queue = (Array.isArray(p.entries) ? p.entries : []).map(fromQueue).filter(Boolean);
+    var now = {};
+    state.queue.forEach(function (q) { now[q.itemId] = true; });
+    Object.keys(before).forEach(function (id) { if (!now[id] && before[id] !== "failed") gone = true; });
+    state.queueLoaded = true;
+    if (gone) loadLibrary();   // something finished: fetch the library now, not at its next poll
+  }
+
+  // The watcher's device token is used every time it asks the server, so its last use says
+  // whether a computer is running the queue by itself.
+  function setWatcher(w) {
+    state.watcher = w && typeof w.last_seen_at === "string" ? { name: str(w.name, 64), seenAt: w.last_seen_at } : null;
+  }
+
+  // What open_library returned: the first page of the library, the queue and the watcher, in one.
+  function setOpened(p) {
+    if (!p || typeof p !== "object") return false;
+    if (p.library && typeof p.library === "object") setLibrary(p.library);
+    if (p.queue && typeof p.queue === "object") setQueue(p.queue);
+    setWatcher(p.watcher);
+    return !!p.library;
+  }
+
+  var loadingLibrary = null;
+  function loadLibrary() {
+    if (loadingLibrary) return loadingLibrary;
+    loadingLibrary = call("list_library", { limit: PAGE_SIZE }).then(function (p) {
+      setLibrary(p || {}); renderAll();
+    }, function (e) { onError(e, "library"); }).then(function () { loadingLibrary = null; });
+    return loadingLibrary;
+  }
+
+  function loadQueue() {
+    return call("list_queue", { limit: 50 }).then(function (p) {
+      setQueue(p || {}); renderQueue(); renderDup(); renderConn();
+    }, function (e) { onError(e, "queue"); });
+  }
+
+  function loadWatcher() {
+    return call("list_device_tokens", {}).then(function (p) {
+      var best = null;
+      (Array.isArray(p && p.tokens) ? p.tokens : []).forEach(function (t) {
+        if (!t || t.revoked_at || typeof t.last_used_at !== "string") return;
+        if (!best || t.last_used_at > best.last_seen_at) best = { name: t.name, last_seen_at: t.last_used_at };
+      });
+      setWatcher(best); renderQueue();
+    }, function () { /* the hint just says less */ });
+  }
+
+  // Everything again, for a view that got no tool result to start from (or a retry).
+  function connect() {
+    state.conn = null; renderAll();
+    return call("open_library", { limit: PAGE_SIZE }).then(function (p) {
+      if (!setOpened(p)) throw { code: "unreadable" };
+      renderAll();
+    }, function (e) { onError(e, "library"); });
+  }
+
+  // Polling stops an hour after anyone last touched the view, so a forgotten chat costs nothing.
+  var timers = { queue: 0, library: 0 };
+  function schedule() {
+    clearTimeout(timers.queue); clearTimeout(timers.library);
+    if (Date.now() - lastTouch > STOP_POLLING_AFTER_MS) return;
+    var busy = visibleQueue().some(function (q) { return q.status !== "failed"; });
+    timers.queue = setTimeout(function () {
+      if (document.visibilityState !== "hidden") loadQueue().then(function () { if (state.watcher || busy) loadWatcher(); });
+      schedule();
+    }, busy ? QUEUE_POLL_MS : IDLE_QUEUE_POLL_MS);
+    timers.library = setTimeout(function () { if (document.visibilityState !== "hidden") loadLibrary(); }, LIBRARY_POLL_MS);
+  }
+  function touch() {
+    var was = Date.now() - lastTouch > STOP_POLLING_AFTER_MS;
+    lastTouch = Date.now();
+    if (was && host.ready) { loadQueue(); loadLibrary(); schedule(); }
+  }
+
+  // A topic or format filter asks the server, so it covers the whole library, not just the pages loaded.
+  function setServerFilter() {
+    var f = state.filter;
+    state.topicView = f.topic || f.format ? { topic: f.topic, format: f.format, list: [], cursor: null, loading: true } : null;
+    renderLibrary();
+    if (state.topicView) fetchFiltered(false);
+  }
+
+  // more: the next page. refresh: the first page again, merged into what is shown,
+  // without moving the cursor of pages already loaded.
+  async function fetchFiltered(more, refresh) {
+    var tv = state.topicView;
+    if (!tv || (more && !tv.cursor)) return;
+    var args = { limit: PAGE_SIZE };
+    if (tv.topic) args.topic = tv.topic;
+    if (tv.format) args.format = tv.format;
+    if (more) args.cursor = tv.cursor;
+    tv.loading = true;
+    try {
+      var p = await call("list_library", args) || {};
+      if (state.topicView !== tv) return;   // the filter changed meanwhile
+      var rows = (Array.isArray(p.entries) ? p.entries : []).map(fromLibrary).filter(Boolean);
+      if (refresh) {
+        var fresh = {};
+        rows.forEach(function (v) { fresh[v.videoId] = v; });
+        // The first page is replaced by what the server says now; rows from later pages stay.
+        var rest = tv.list.slice(PAGE_SIZE);
+        tv.list = rows.concat(rest.filter(function (v) { return !fresh[v.videoId]; }));
+        if (!rest.length) tv.cursor = typeof p.next_cursor === "string" ? p.next_cursor : null;
+      } else {
+        var have = {};
+        tv.list.forEach(function (v) { have[v.videoId] = true; });
+        rows.forEach(function (v) { if (!have[v.videoId]) tv.list.push(v); });
+        tv.cursor = typeof p.next_cursor === "string" ? p.next_cursor : null;
+      }
+    } catch (e) {
+      if (state.topicView === tv && !refresh) toast(errorText(e, "Couldn't load summaries for that filter."));
+    } finally {
+      tv.loading = false;
+      if (state.topicView === tv) renderLibrary();
+    }
+  }
+
+  async function loadMore() {
+    if (state.topicView) { fetchFiltered(true); return; }
+    if (!state.nextCursor) return;
+    var b = $("more");
+    b.disabled = true;
+    try {
+      var p = await call("list_library", { limit: PAGE_SIZE, cursor: state.nextCursor }) || {};
+      var have = {};
+      allVideos().forEach(function (v) { have[v.videoId] = true; });
+      (Array.isArray(p.entries) ? p.entries : []).map(fromLibrary).filter(Boolean).forEach(function (v) {
+        if (!have[v.videoId]) { state.extra.push(v); if (state.knownIds) state.knownIds[v.videoId] = true; }
+      });
+      state.nextCursor = typeof p.next_cursor === "string" ? p.next_cursor : null;
+      renderLibrary();
+    } catch (e) { toast(errorText(e, "Couldn't load more summaries.")); }
+    finally { b.disabled = false; }
+  }
+
+  function allVideos() {
+    var have = {}, list = [];
+    state.saved.concat(state.extra).forEach(function (v) { if (!have[v.videoId]) { have[v.videoId] = true; list.push(v); } });
+    if (state.topicView) state.topicView.list.forEach(function (v) { if (!have[v.videoId]) { have[v.videoId] = true; list.push(v); } });
+    list = list.filter(function (v) { return !state.hiddenIds[v.videoId]; });
+    list.sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
+    return list;
+  }
+
+  function findVideo(id) {
+    var list = allVideos(), i;
+    for (i = 0; i < list.length; i++) if (list[i].videoId === id) return list[i];
+    return null;
+  }
+
+  function visibleQueue() { return state.queue.filter(function (q) { return !state.hiddenIds["q:" + q.itemId]; }); }
+
+  function queued(id) {
+    var list = visibleQueue(), i;
+    for (i = 0; i < list.length; i++) if (list[i].videoId === id && list[i].status !== "failed") return list[i];
+    return null;
+  }
+
+  // Load the full text of one summary the first time it is opened.
+  async function loadSummary(v) {
+    if (!v.itemId || state.summaries[v.itemId]) return;
+    try {
+      var p = await call("get_summary", { item: v.itemId }) || {};
+      state.summaries[v.itemId] = normalize(p.summary);
+    } catch (e) {
+      state.summaries[v.itemId] = { error: errorText(e, "This summary couldn't be loaded.") };
+    }
+    if (state.selected === v.videoId) renderDetail(v);
+  }
+
+  function errorText(e, fallback) {
+    var code = e && e.code;
+    if (code === "tool_error" && e.message) return str(e.message, 300);
+    if (code === "no_host") return "This view can't reach Pod TLDR here. Ask the chat to open your Pod TLDR library.";
+    if (code === "timeout" || code === "host_error") return "Pod TLDR isn't answering right now. Try again in a minute.";
+    return fallback;
+  }
+
+  var OUTCOME = {
+    queued: "Added. Your computer summarizes it the next time the queue runs there.",
+    requeued: "Added again. Your computer summarizes it the next time the queue runs there.",
+    already_queued: "That link is already in the queue.",
+    already_processing: "That link is being summarized right now."
+  };
+
+  function enqueue(id, again) { return enqueueLink(watchUrl(id), again, id); }
+
+  // Resolves true once the server has the link queued (or already has it), false otherwise.
+  async function enqueueLink(link, again, id) {
+    if (!host.ready || state.conn) {
+      setStatus("Links can't be added until Pod TLDR answers.", true);
+      return false;
+    }
+    $("go").disabled = true;
+    try {
+      var input = { link: link, origin: "page" };
+      if (again) input.resummarize = true;
+      var p = await call("enqueue", input) || {};
+      linkEl.value = "";
+      renderDup();
+      loadQueue().then(schedule);
+      if (p.outcome === "already_done") {
+        loadLibrary();
+        setStatus("That " + (id ? "video" : "episode") + " is already summarized.");
+      } else setStatus(OUTCOME[p.outcome] || OUTCOME.queued);
+      return true;
+    } catch (e) {
+      setStatus(errorText(e, "The link couldn't be added. Try again."), true);
+      return false;
+    } finally { $("go").disabled = false; }
+  }
+
+  // A link that is neither YouTube nor an episode: read it as a podcast feed and offer its episodes.
+  async function openFeed(link) {
+    var box = $("feed");
+    if (!host.ready || state.conn) { setStatus("Podcast feeds can be read once Pod TLDR answers.", true); return; }
+    $("go").disabled = true;
+    setStatus("Reading the podcast feed…");
+    try {
+      var p = await call("list_feed_episodes", { feed: link, limit: 100 }) || {};
+      var eps = (Array.isArray(p.episodes) ? p.episodes : []).filter(function (e) { return e && typeof e.link === "string"; });
+      setStatus(eps.length ? "" : "That feed has no episodes.", !eps.length);
+      if (!eps.length) { box.hidden = true; return; }
+      box.hidden = false;
+      box.replaceChildren(
+        h("div", { class: "fhead" },
+          h("span", { class: "t", text: str(p.title, 160) || "Podcast feed" }),
+          h("span", { class: "foot", text: "Pick an episode · " + (p.total || eps.length) + " in the feed" }),
+          h("button", { class: "btn small ghost", type: "button", text: "Close", onclick: function () { box.hidden = true; } })),
+        h("ul", null, eps.map(function (e) {
+          var meta = [e.published_at ? fmtPublished(str(e.published_at, 40)) : "", e.duration_seconds > 0 ? clock(e.duration_seconds) : "",
+            e.has_transcript ? "transcript in the feed" : ""].filter(Boolean).join(" · ");
+          var b = h("button", { class: "btn small primary", type: "button", text: "Summarize" });
+          b.addEventListener("click", function () {
+            b.disabled = true;
+            enqueueLink(e.link, false, null).then(function (ok) {
+              if (ok) b.textContent = "Added";
+              else b.disabled = false; // not queued: leave it ready to try again
+            });
+          });
+          return h("li", null, h("span", { class: "grow" }, h("span", { class: "clamp2", text: str(e.title, 300) || "Untitled episode" }),
+            meta ? h("span", { class: "m", text: meta }) : null), b);
+        })));
+    } catch (err) {
+      box.hidden = true;
+      setStatus(errorText(err, "That link isn't a YouTube video, a podcast episode or a podcast feed Pod TLDR can read."), true);
+    } finally { $("go").disabled = false; }
+  }
+
+  function clock(sec) {
+    var hh = Math.floor(sec / 3600), mm = Math.floor((sec % 3600) / 60), ss = Math.floor(sec % 60);
+    return (hh ? hh + ":" + String(mm).padStart(2, "0") : mm) + ":" + String(ss).padStart(2, "0");
+  }
+
+  async function retry(q) {
+    try { await call("enqueue", { link: q.link || q.url, origin: "page" }); loadQueue().then(schedule); toast("Queued again."); }
+    catch (e) { toast(errorText(e, "Couldn't retry. Try again.")); }
+  }
+
+  async function removeQueued(q) {
+    var key = "q:" + q.itemId;
+    // A redo keeps the earlier summary on the same entry, and delete_summary removes both.
+    if (q.hasSummary && state.confirmRemove !== q.itemId) {
+      state.confirmRemove = q.itemId; renderQueue();
+      toast("Removing this also deletes its earlier summary from your library. Press the button again to do it.", null, null, 6000);
+      return;
+    }
+    state.confirmRemove = null;
+    state.hiddenIds[key] = true; renderQueue();
+    try { await call("delete_summary", { item: q.itemId }); loadQueue(); }
+    catch (e) { delete state.hiddenIds[key]; renderQueue(); toast(errorText(e, "Couldn't remove it. Try again.")); }
+  }
+
+  // Delete waits a few seconds so it can be undone.
+  function deleteWithUndo(v) {
+    var id = v.videoId, done = false;
+    state.hiddenIds[id] = true;
+    goLibrary();
+    renderAll();
+    var commit = async function () {
+      if (done) return; done = true;
+      try { await call("delete_summary", { item: v.itemId }); }
+      catch (e) { delete state.hiddenIds[id]; renderAll(); toast(errorText(e, "Couldn't delete that summary.")); return; }
+      state.saved = state.saved.filter(function (x) { return x.videoId !== id; });
+      state.extra = state.extra.filter(function (x) { return x.videoId !== id; });
+      if (state.topicView) state.topicView.list = state.topicView.list.filter(function (x) { return x.videoId !== id; });
+      state.total = Math.max(0, state.total - 1);
+      delete state.hiddenIds[id];
+      renderAll();
+    };
+    var timer = setTimeout(commit, 6000);
+    toast("Deleted “" + v.title + "”", "Undo", function () { done = true; clearTimeout(timer); delete state.hiddenIds[id]; renderAll(); }, 6000);
+  }
+
+  /* ---------- rendering ---------- */
+
+  function toast(text, label, action, ms) {
+    var box = $("toasts"), el;
+    var close = function () { if (el.parentNode) el.remove(); };
+    el = h("div", { class: "toast" }, h("span", { text: text }),
+      label ? h("button", { type: "button", text: label, onclick: function () { close(); action(); } }) : null);
+    box.append(el);
+    setTimeout(close, ms || 4000);
+  }
+
+  function setStatus(text, isError) {
+    statusEl.textContent = text || "";
+    statusEl.className = "status" + (isError ? " error" : "");
+  }
+
+  function renderAll() { renderConn(); renderLibrary(); renderQueue(); renderDup(); route(); }
+
+  /* ---------- the queue runs on the user's computer ---------- */
+
+  // Waiting means what a queue run would take: queued, or a run that stalled.
+  function waitingCount() {
+    return visibleQueue().filter(function (q) { return q.status === "queued" || (q.status === "processing" && q.stalled); }).length;
+  }
+
+  function watcherOn() {
+    var t = state.watcher && Date.parse(state.watcher.seenAt);
+    return !!t && Date.now() - t < WATCHER_FRESH_MS;
+  }
+
+  // A chat can only run the queue where it has a shell on the user's computer. Of the hosts that show
+  // this view, only the Codex app has one; claude.ai, the Claude apps and ChatGPT chats don't, and
+  // Claude Code shows no views. So the button is offered in Codex only.
+  function canAsk() { return host.ready && !!host.caps.message && /codex/i.test(str(host.info.name, 80)); }
+
+  function renderRunNow() {
+    $("run-now").hidden = !(canAsk() && waitingCount() > 0 && !watcherOn());
+  }
+
+  function runNow() {
+    var b = $("run-now");
+    b.disabled = true;
+    bridge.request("ui/message", { role: "user", content: [{ type: "text", text: RUN_MESSAGE }] }, 15000).then(function (r) {
+      if (r && r.isError) throw r;
+      toast("Asked the chat to run your queue.", null, null, 5000);
+    }, function () {
+      toast("This chat couldn't be asked. Run your Pod TLDR queue in Claude Code or Codex on your computer.", null, null, 8000);
+    }).then(function () { b.disabled = false; });
+  }
+
+  function queueHint() {
+    if (!waitingCount()) return "";
+    if (watcherOn()) return "Your computer" + (state.watcher.name ? " (" + state.watcher.name + ")" : "") +
+      " checks the queue every couple of minutes and summarizes waiting links while it's awake.";
+    return "Waiting links are summarized on your computer, where transcripts can be read. Ask Claude Code or Codex there to run your Pod TLDR queue, or turn on the queue watcher with library-setup so it runs by itself.";
+  }
+
+  function renderConn() {
+    var box = $("conn"), c = state.conn;
+    if (!c) {
+      box.hidden = !state.stale;
+      if (state.stale) box.replaceChildren(h("span", { text: "Pod TLDR isn't answering right now. What you see may be out of date; it refreshes on its own." }));
+      return;
+    }
+    var text = c.code === "no_host" ? "This view can't reach Pod TLDR here. Ask the chat to open your Pod TLDR library." :
+      c.code === "tool_error" && c.message ? "Pod TLDR couldn't load your library: " + c.message + " " :
+      "Pod TLDR isn't answering right now. ";
+    box.hidden = false;
+    box.replaceChildren(h("span", { text: text }),
+      c.code === "no_host" ? null : h("button", { class: "btn small", type: "button", text: "Try again", onclick: connect }));
+  }
+
+  function renderQueue() {
+    var items = visibleQueue(), box = $("queue"), hint = queueHint();
+    renderRunNow();
+    $("queue-sec").hidden = !items.length;
+    $("queue-n").textContent = items.length;
+    $("queue-hint").hidden = !hint;
+    $("queue-hint").textContent = hint;
+    box.replaceChildren.apply(box, items.map(function (q) {
+      var failed = q.status === "failed", working = q.status === "processing" && !q.stalled;
+      var label = q.title || (q.videoId ? "youtube.com/watch?v=" + q.videoId : q.link ? (q.kind === "audio" ? "Podcast episode" : "Queued link") : "A link Pod TLDR can't summarize yet");
+      var line;
+      if (failed) line = h("p", { class: "qstate failed" }, h("span", { class: "ring bad", "aria-hidden": "true", text: "!" }), "Couldn't summarize: " + (q.error || "no reason was given"));
+      // Audio may need speech-to-text first, which takes minutes, not seconds.
+      else if (working) line = h("p", { class: "qstate" }, h("span", { class: "ring now", "aria-hidden": "true" }),
+        q.kind === "audio" ? "Transcribing audio · this can take a few minutes" : "Summarizing now");
+      else line = h("p", { class: "qstate" }, h("span", { class: "ring", "aria-hidden": "true" }),
+        [q.stalled ? "Stalled; the next queue run picks it up again" : "Waiting", addedText(q.requestedAt)].filter(Boolean).join(" · "));
+      var remove = !working ? (state.confirmRemove === q.itemId ?
+        h("button", { class: "btn small danger", type: "button", text: "Remove and delete summary", onclick: function () { removeQueued(q); } }) :
+        h("button", { class: "btn small" + (failed ? " ghost danger" : ""), type: "button", text: q.hasSummary ? "Remove…" : "Remove", onclick: function () { removeQueued(q); } })) : null;
+      return h("li", { class: "qrow" },
+        h("div", { class: "qmain" },
+          tile({ title: q.title, videoId: q.videoId || "?", thumbUrl: q.thumbUrl, source: "" }, "sm"),
+          h("div", { class: "qbody" },
+            q.url ? h("a", { class: "qtitle clamp1", href: q.url, target: "_blank", rel: "noopener", style: "color:inherit;text-decoration:none", text: label })
+              : h("span", { class: "qtitle clamp1", text: label }),
+            line)),
+        h("div", { class: "qacts" },
+          failed && (q.link || q.url) ? h("button", { class: "btn small", type: "button", text: "Retry", onclick: function () { retry(q); } }) : null,
+          remove));
+    }));
+  }
+
+  var TABS = [["all", "All"], ["new", "New"], ["watch", "Watch"], ["skim", "Skim"], ["skip", "Skip"]];
+  function inTab(v, tab) { return tab === "all" || (tab === "new" ? isNew(v) : v.rating === tab); }
+
+  // Everything but the triage tab, so each tab can show how many it holds.
+  function matches(v) {
+    var f = state.filter, q = f.q.toLowerCase();
+    if (f.chan && v.source !== f.chan) return false;
+    if (f.topic && (v.topics || []).indexOf(f.topic) < 0) return false;
+    if (f.format && v.format !== f.format) return false;
+    if (!q) return true;
+    return (v.title + " " + v.source + " " + v.bottomLine + " " + (v.topics || []).join(" ")).toLowerCase().indexOf(q) >= 0;
+  }
+
+  function rowFoot(v, withChannel) {
+    return h("span", { class: "vfoot" }, badge(v.rating), isNew(v) ? h("span", { class: "newdot", text: "New" }) : null,
+      withChannel && v.source ? h("span", { class: "clamp1", text: v.source }) : null);
+  }
+
+  function libRow(v) {
+    return h("li", null, h("button", { class: "vrow", type: "button", onclick: function () { openVideo(v.videoId); } },
+      tile(v),
+      h("span", { class: "vtext" },
+        h("span", { class: "vchan", text: [v.source, FORMATS[v.format]].filter(Boolean).join(" · ") }),
+        h("span", { class: "vtitle clamp2", text: v.title }),
+        v.bottomLine ? h("span", { class: "vgist clamp2", text: v.bottomLine }) : null,
+        rowFoot(v, false))));
+  }
+
+  function libCard(v) {
+    return h("li", null, h("button", { class: "card gcard", type: "button", onclick: function () { openVideo(v.videoId); } },
+      tile(v, "full"),
+      h("span", { class: "gbody" }, h("span", { class: "vtitle clamp2", text: v.title }), rowFoot(v, true))));
+  }
+
+  function renderLibrary() {
+    var all = allVideos(), shelf = $("shelf"), note = $("lib-note"), tv = state.topicView;
+    var loaded = state.saved.concat(state.extra).filter(function (v) { return !state.hiddenIds[v.videoId]; });
+    var base = (tv ? tv.list.filter(function (v) { return !state.hiddenIds[v.videoId]; }) : loaded).filter(matches);
+    var list = base.filter(function (v) { return inTab(v, state.tab); });
+    state.order = list.map(function (v) { return v.videoId; });
+    var count = Math.max(loaded.length, state.total - Object.keys(state.hiddenIds).filter(function (k) { return k.indexOf("q:") !== 0; }).length);
+    $("lib-h").textContent = "Library";
+    $("lib-h").append(count ? h("span", { class: "mono", style: "font-size:15px;font-weight:500;color:var(--muted);margin-left:8px", text: count }) : "");
+    $("tools").hidden = loaded.length < 4 && !state.filter.topic && !state.filter.format && !state.filter.q;
+
+    var tabs = $("tabs");
+    tabs.hidden = !loaded.length;
+    tabs.replaceChildren.apply(tabs, TABS.map(function (t) {
+      var n = base.filter(function (v) { return inTab(v, t[0]); }).length, on = state.tab === t[0];
+      return h("button", { class: "tab" + (t[0] === "new" ? " new" : ""), type: "button", role: "tab", "aria-selected": on ? "true" : "false",
+        onclick: function () { state.tab = t[0]; renderLibrary(); } }, t[1], h("span", { class: "n", text: n }));
+    }));
+
+    var chans = {}, sel = $("chan");
+    loaded.forEach(function (v) { if (v.source) chans[v.source] = (chans[v.source] || 0) + 1; });
+    var names = Object.keys(chans).sort(function (a, b) { return chans[b] - chans[a] || a.localeCompare(b); });
+    sel.replaceChildren.apply(sel, [h("option", { value: "", text: "All channels and shows" })].concat(names.map(function (n) {
+      return h("option", { value: n, text: n + " (" + chans[n] + ")" });
+    })));
+    sel.value = names.indexOf(state.filter.chan) >= 0 ? state.filter.chan : "";
+    sel.hidden = names.length < 2;
+
+    // Topics seen in the loaded pages, most used first. No counts: the server filters by topic,
+    // and counts from the loaded pages would undercount.
+    var tops = {}, tsel = $("topic");
+    loaded.forEach(function (v) { (v.topics || []).forEach(function (t) { tops[t] = (tops[t] || 0) + 1; }); });
+    if (state.filter.topic && !tops[state.filter.topic]) tops[state.filter.topic] = 0;
+    var tnames = Object.keys(tops).sort(function (a, b) { return tops[b] - tops[a] || a.localeCompare(b); });
+    tsel.replaceChildren.apply(tsel, [h("option", { value: "", text: "All topics" })].concat(tnames.map(function (n) {
+      return h("option", { value: n, text: n });
+    })));
+    tsel.value = state.filter.topic;
+    tsel.hidden = tnames.length < 2 && !state.filter.topic;   // a chosen topic stays clearable
+
+    // Formats: every one the server knows, so a format not in the loaded pages can still be found.
+    var fsel = $("format");
+    if (!fsel.options.length) fsel.replaceChildren.apply(fsel, [h("option", { value: "", text: "All formats" })].concat(Object.keys(FORMATS).map(function (k) {
+      return h("option", { value: k, text: FORMATS[k] });
+    })));
+    fsel.value = state.filter.format;
+
+    var grid = state.layout === "grid";
+    $("as-list").setAttribute("aria-pressed", grid ? "false" : "true");
+    $("as-grid").setAttribute("aria-pressed", grid ? "true" : "false");
+    if (grid) shelf.replaceChildren(h("ul", { class: "grid" }, list.map(libCard)));
+    else shelf.replaceChildren.apply(shelf, GROUPS.map(function (g) {
+      var rows = list.filter(function (v) { return groupOf(v.createdAt) === g; });
+      return rows.length ? h("div", null, h("h3", { class: "group-h", text: g }), h("ul", { class: "shelf" }, rows.map(libRow))) : null;
+    }).filter(Boolean));
+
+    var cursor = tv ? tv.cursor : state.nextCursor;
+    $("more").hidden = !cursor || (tv && tv.loading);
+
+    var msg = "";
+    if (!state.loaded) msg = "Loading your summaries…";
+    else if (tv && tv.loading && !list.length) msg = "Loading matching summaries…";
+    else if (state.conn) msg = all.length ? "" : "Your library shows here once Pod TLDR answers.";
+    else if (!all.length) msg = "Nothing here yet. Paste a video link or a podcast feed above; your computer summarizes it the next time the queue runs there.";
+    else if (!list.length && state.tab === "new" && base.length) msg = "Nothing new. Everything here has been opened.";
+    else if (!list.length) msg = "No summaries match" + (cursor ? " among the ones loaded. Load more, or clear the search or filters." : ". Clear the search or filters.");
+    note.textContent = msg;
+    note.hidden = !msg;
+  }
+
+  function renderDup() {
+    var id = parseVideoId(linkEl.value), box = $("dup"), v = id ? findVideo(id) : null, q = id ? queued(id) : null;
+    if (!id || (!v && !q)) { box.hidden = true; return; }
+    box.hidden = false;
+    if (q && !v) {
+      box.replaceChildren(h("span", { class: "grow" }, h("span", { class: "t", text: "Already in progress" }), h("br"),
+        h("span", { class: "m", text: "This link is in the queue. Its summary will appear in the library." })));
+      return;
+    }
+    box.replaceChildren(tile(v, "sm"),
+      h("span", { class: "grow" }, h("span", { class: "t", text: v.title }), h("br"), h("span", { class: "m", text: "Already summarized · " + fmtDate(v.createdAt) })),
+      h("button", { class: "btn small primary", type: "button", text: "Open", onclick: function () { linkEl.value = ""; renderDup(); openVideo(v.videoId); } }),
+      v.itemId ? h("button", { class: "btn small", type: "button", text: "Redo", onclick: function () { enqueue(id, true); } }) : null);
+  }
+
+  async function redo(v) {
+    try {
+      var p = await call("enqueue", { link: v.link || v.url, origin: "page", resummarize: true }) || {};
+      loadQueue().then(schedule);
+      toast(OUTCOME[p.outcome] || OUTCOME.requeued, null, null, 6000);
+    } catch (e) { toast(errorText(e, "Couldn't queue it again. Try again.")); }
+  }
+
+  // Previous and next follow the library as it was shown when the summary was opened, so the
+  // tab and filters carry over, even after opening drops it from the New tab.
+  function neighbours(id) {
+    var ids = state.navOrder.indexOf(id) >= 0 ? state.navOrder : state.order.indexOf(id) >= 0 ? state.order :
+      allVideos().map(function (x) { return x.videoId; });
+    var i = ids.indexOf(id);
+    return { prev: i > 0 ? findVideo(ids[i - 1]) : null, next: i >= 0 && i < ids.length - 1 ? findVideo(ids[i + 1]) : null };
+  }
+
+  function renderDetail(v) {
+    var box = $("detail"), s = v.itemId ? state.summaries[v.itemId] : null;
+    var full = s && !s.error ? { title: v.title, url: v.url, platform: v.platform, summary: s } : null;
+    var fs = full ? full.summary : null;
+
+    function copyBtn(label, md) {
+      var b = h("button", { class: "btn", type: "button", text: label, disabled: !full });
+      b.addEventListener("click", function () {
+        var done = function (t) { b.textContent = t; setTimeout(function () { b.textContent = label; }, 1800); };
+        try { navigator.clipboard.writeText(summaryAsText(full, md)).then(function () { done("Copied"); }, function () { done("Copy was blocked"); }); }
+        catch (e) { done("Copy was blocked"); }
+      });
+      return b;
+    }
+
+    var rating = fs ? fs.rating : v.rating;
+    var published = v.publishedAt || (fs && fs.publishedAt) || "";
+    function at(time) {
+      var sec = toSeconds(time);
+      return sec === null ? null : h("a", { href: timeUrl(v, sec), target: "_blank", rel: "noopener", text: time });
+    }
+    function sec(title, body, id) { return h("section", { class: "dsec", id: id || null }, h("h3", { text: title }), body); }
+
+    var meta = [FORMATS[fs && fs.format] || FORMATS[v.format], fs && LEVELS[fs.level],
+      published ? "Published " + fmtPublished(published) : "", v.createdAt ? "Summarized " + fmtDate(v.createdAt) : "",
+      fs && fs.summaryLanguage ? langName(fs.summaryLanguage) : ""].filter(Boolean).join(" · ");
+
+    var info = full ? [[v.kind === "audio" ? "Show" : "Channel", v.source], ["Format", FORMATS[fs.format]], ["Level", LEVELS[fs.level]],
+      ["Shelf life", SHELF[fs.shelfLife]], ["Published", published ? fmtPublished(published) : ""],
+      ["Summarized", v.createdAt ? fmtDate(v.createdAt) : ""], ["Rating", RATINGS[rating]],
+      ["Summary language", fs.summaryLanguage ? langName(fs.summaryLanguage) : ""],
+      ["Chapters", fs.timeline.length || ""], ["Key ideas", fs.keyIdeas.length || ""]].filter(function (r) { return r[1]; }) : [];
+
+    var topic = fs && fs.topics[0];
+    var related = topic ? allVideos().filter(function (x) { return x.videoId !== v.videoId && (x.topics || []).indexOf(topic) >= 0; }).slice(0, 4) : [];
+    var nb = neighbours(v.videoId);
+    function pageBtn(x, next) {
+      return h("button", { class: "card" + (next ? " next" : ""), type: "button", onclick: function () { openVideo(x.videoId); } },
+        h("small", null, next ? "Next " : "← Previous ", h("kbd", { text: next ? "j" : "k" }), next ? " →" : ""),
+        h("span", { class: "t", text: x.title }));
+    }
+
+    $("to-chapters").hidden = !(fs && fs.timeline.length);
+    box.replaceChildren.apply(box, [
+      h("header", { class: "hero" },
+        h("a", { class: "poster", href: v.url, target: "_blank", rel: "noopener", "aria-label": openLabel(v) },
+          tile(v, "full"),
+          h("span", { class: "play", "aria-hidden": "true" }, (function () {
+            var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+            svg.setAttribute("width", "24"); svg.setAttribute("height", "24"); svg.setAttribute("viewBox", "0 0 24 24");
+            path.setAttribute("d", "M8 5.5v13l11-6.5z"); path.setAttribute("fill", "#fff"); svg.append(path);
+            return svg;
+          })())),
+        h("div", null,
+          v.source ? h("p", { class: "chan", text: v.source }) : null,
+          h("h2", { text: v.title }),
+          meta ? h("p", { class: "meta", text: meta }) : null,
+          h("div", { class: "row" },
+            h("a", { class: "btn primary", href: v.url, target: "_blank", rel: "noopener", text: openLabel(v) }),
+            copyBtn("Copy as text", false), copyBtn("Copy as Markdown", true)))),
+      h("section", { class: "bl" },
+        badge(rating, true),
+        h("p", { class: "lead", text: fs ? fs.bottomLine : v.bottomLine }),
+        fs && fs.verdict ? h("p", { class: "who", text: fs.verdict }) : null),
+      !s ? h("p", { class: "foot", style: "margin-top:16px", text: "Loading the full summary…" }) : null,
+      s && s.error ? h("div", { class: "notice", text: s.error }) : null,
+      fs && fs.flags.length ? h("div", { class: "flags", "aria-label": "Heads up" }, fs.flags.map(function (f) { return h("p", { class: "flag", text: f }); })) : null,
+      fs && fs.topics.length ? h("div", { class: "tags", "aria-label": "Topics" }, fs.topics.map(function (t) {
+        return h("button", { class: "tag", type: "button", text: t, title: "Show everything on " + t,
+          onclick: function () { goLibrary(); state.filter.topic = t; setServerFilter(); var lib = $("shelf"); if (lib) lib.scrollIntoView({ behavior: "smooth" }); } });
+      })) : null,
+      fs && fs.keyIdeas.length ? sec("Key ideas", h("ol", { class: "ideas" }, fs.keyIdeas.map(function (r, i) {
+        return h("li", null, h("span", { class: "n", text: i + 1 }),
+          h("div", null, r.idea ? h("strong", { text: r.idea }) : null, r.detail ? h("p", { class: r.idea ? "d" : "", text: r.detail }) : null));
+      }))) : null,
+      fs && fs.timeline.length ? sec("Chapters", h("ol", { class: "timeline" }, fs.timeline.map(function (r) {
+        var t = toSeconds(r.time);
+        return h("li", null, h("span", { class: "t" }, t === null ? "" : h("a", { href: timeUrl(v, t), target: "_blank", rel: "noopener", text: r.time, title: (v.kind === "audio" ? "Listen from " : "Watch from ") + r.time })),
+          h("span", { text: r.topic }));
+      })), "chapters") : null,
+      fs && fs.people.length ? sec("People", h("ul", { class: "refs" }, fs.people.map(function (r) {
+        return h("li", null, r.name, r.role ? h("span", { class: "k", text: " · " + ROLES[r.role] }) : null);
+      }))) : null,
+      fs && fs.resources.length ? sec("Mentioned", h("ul", { class: "refs" }, fs.resources.map(function (r) {
+        return h("li", null, r.time ? at(r.time) : null, r.time ? " " : null, r.name, KINDS[r.kind] ? h("span", { class: "k", text: " · " + KINDS[r.kind] }) : null);
+      }))) : null,
+      fs && fs.quotes.length ? sec("Quotes", h("div", { style: "display:flex;flex-direction:column;gap:12px" }, fs.quotes.map(function (r) {
+        return h("blockquote", { class: "quote" }, r.text,
+          r.speaker || r.time ? h("cite", null, r.speaker, r.speaker && r.time ? ", " : null, r.time ? at(r.time) : null) : null);
+      }))) : null,
+      info.length ? sec("Information", h("dl", { class: "info" }, info.map(function (r) {
+        return h("div", null, h("dt", { text: r[0] }), h("dd", { text: String(r[1]) }));
+      }))) : null,
+      h("div", { class: "actions" },
+        v.itemId ? h("button", { class: "btn", type: "button", text: "Summarize again", onclick: function () { redo(v); } }) : null,
+        v.itemId ? h("button", { class: "btn danger", type: "button", text: "Delete", onclick: function () { deleteWithUndo(v); } }) : null),
+      nb.prev || nb.next ? h("nav", { class: "pager", "aria-label": "More summaries" },
+        nb.prev ? pageBtn(nb.prev, false) : null, nb.next ? pageBtn(nb.next, true) : null) : null,
+      related.length ? sec("More on " + topic + " in your library", h("div", { class: "more" }, related.map(function (x) {
+        return h("button", { class: "card", type: "button", onclick: function () { openVideo(x.videoId); } }, tile(x, "sm"),
+          h("span", { style: "display:flex;flex-direction:column;gap:2px" }, h("span", { class: "t clamp2", text: x.title }),
+            h("span", { class: "m", text: [x.source, RATINGS[x.rating]].filter(Boolean).join(" · ") })));
+      }))) : null
+    ].filter(Boolean));
+  }
+
+  /* ---------- navigation: in memory, since a host may not keep the view's address ---------- */
+
+  function openVideo(id) {
+    if (!findVideo(id)) return;
+    state.view = id;
+    route();
+  }
+
+  function goLibrary() { state.view = "lib"; route(); }
+
+  function route() {
+    var id = state.view !== "lib" ? state.view : null, v = id ? findVideo(id) : null;
+    if (v) {
+      if ($("view-detail").hidden) state.navOrder = state.order.slice();   // opened from the library
+      if (state.selected !== id || $("view-detail").hidden) { renderDetail(v); window.scrollTo(0, 0); loadSummary(v); }
+      state.selected = id;
+      markSeen(v);
+      $("dbar-title").textContent = v.title;
+      $("dbar-watch").href = v.url;
+      $("dbar-watch").textContent = v.platform === "youtube" ? "Watch" : "Open";
+      $("view-lib").hidden = true; $("view-detail").hidden = false;
+      document.title = v.title + " · Summary";
+    } else {
+      if (id) state.view = "lib";   // deleted, or not loaded any more
+      state.selected = null;
+      if ($("view-lib").hidden) renderLibrary();   // drop the New dot of what was just opened
+      $("view-detail").hidden = true; $("view-lib").hidden = false;
+      document.title = "Pod TLDR Library";
+    }
+  }
+
+  /* ---------- wiring ---------- */
+
+  // No <form>: a sandboxed view may not be allowed to submit one, and then Enter would do nothing.
+  function addLink() {
+    var id = parseVideoId(linkEl.value), raw = linkEl.value.trim();
+    if (!id) {
+      if (!raw) { setStatus("Paste a video link, a podcast episode or a podcast feed first.", true); linkEl.focus(); return; }
+      // A podcast episode (an episode link with #guid=, or its audio file) is queued as it is;
+      // any other link is read as a podcast feed, to pick an episode from.
+      if (EPISODE_RE.test(raw)) { $("feed").hidden = true; enqueueLink(raw, false, null); }
+      else openFeed(raw);
+      return;
+    }
+    var v = findVideo(id);
+    if (v) { linkEl.value = ""; renderDup(); openVideo(id); return; }
+    if (queued(id)) { setStatus("That link is already in progress."); return; }
+    enqueue(id, false);
+  }
+  $("go").addEventListener("click", addLink);
+  linkEl.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); addLink(); } });
+  linkEl.addEventListener("input", function () { renderDup(); $("feed").hidden = true; if (statusEl.classList.contains("error")) setStatus(""); });
+  $("back").addEventListener("click", goLibrary);
+  $("more").addEventListener("click", loadMore);
+  $("q").addEventListener("input", function () { state.filter.q = $("q").value; renderLibrary(); });
+  $("chan").addEventListener("change", function () { state.filter.chan = $("chan").value; renderLibrary(); });
+  $("topic").addEventListener("change", function () { state.filter.topic = $("topic").value; setServerFilter(); });
+  $("format").addEventListener("change", function () { state.filter.format = $("format").value; setServerFilter(); });
+  $("as-list").addEventListener("click", function () { state.layout = "list"; renderLibrary(); });
+  $("as-grid").addEventListener("click", function () { state.layout = "grid"; renderLibrary(); });
+  $("to-chapters").addEventListener("click", function () { var c = $("chapters"); if (c) c.scrollIntoView({ behavior: "smooth" }); });
+  $("run-now").addEventListener("click", runNow);
+  $("full").addEventListener("click", function () {
+    var mode = host.context.displayMode === "fullscreen" ? "inline" : "fullscreen";
+    bridge.request("ui/request-display-mode", { mode: mode }, 10000).then(function (r) {
+      host.context.displayMode = (r && r.mode) || mode; renderFull();
+    }, function () {});
+  });
+  // Links leave through the host, which may ask the viewer first; a sandbox can block window.open.
+  document.addEventListener("click", function (e) {
+    var a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    if (a && /^https:\/\//.test(a.getAttribute("href") || "")) { e.preventDefault(); openLink(a.href); }
+    var m = $("menu"); if (m.open && !m.contains(e.target)) m.open = false;
+  });
+  // "/" finds in the library; j and k step through summaries; Escape goes back.
+  document.addEventListener("keydown", function (e) {
+    touch();
+    var t = e.target, tag = t && t.tagName;
+    if (e.metaKey || e.ctrlKey || e.altKey || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable)) return;
+    var inDetail = !$("view-detail").hidden;
+    if (e.key === "Escape" && $("menu").open) { $("menu").open = false; $("menu").querySelector("summary").focus(); return; }
+    if (e.key === "/" && !inDetail && !$("tools").hidden) { e.preventDefault(); $("q").focus(); }
+    else if (inDetail && (e.key === "j" || e.key === "k") && state.selected) {
+      var nb = neighbours(state.selected), x = e.key === "j" ? nb.next : nb.prev;
+      if (x) openVideo(x.videoId);
+    } else if (inDetail && e.key === "Escape") goLibrary();
+  });
+  ["pointerdown", "focusin"].forEach(function (ev) { document.addEventListener(ev, touch, true); });
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && host.ready) touch(); });
+  setInterval(function () { if (!$("queue-sec").hidden) renderQueue(); }, 30000);
+
+  /* ---------- the host ---------- */
+
+  function applyContext(c) {
+    if (!c || typeof c !== "object") return;
+    Object.keys(c).forEach(function (k) { host.context[k] = c[k]; });
+    if (c.theme === "light" || c.theme === "dark") document.documentElement.setAttribute("data-theme", c.theme);
+    renderFull();
+  }
+
+  function renderFull() {
+    var modes = host.context.availableDisplayModes;
+    var can = Array.isArray(modes) && modes.indexOf("fullscreen") >= 0;
+    $("full").hidden = !can;
+    $("full").textContent = host.context.displayMode === "fullscreen" ? "Exit full screen" : "Full screen";
+  }
+
+  // The view grows to its content inside the chat; the host sizes its frame from these reports.
+  // The content's own height, not the document's: a document is never shorter than its frame,
+  // so measuring that would let the frame grow but never shrink.
+  var lastSize = "";
+  function reportSize() {
+    var r = document.querySelector(".app").getBoundingClientRect();
+    var size = { width: Math.ceil(document.documentElement.clientWidth), height: Math.ceil(r.bottom + window.scrollY) };
+    if (size.width + "x" + size.height === lastSize) return;
+    lastSize = size.width + "x" + size.height;
+    bridge.notify("ui/notifications/size-changed", size);
+  }
+
+  var gotResult = false;
+  bridge.on("ui/notifications/tool-result", function (r) {
+    if (r && r.isError) { onError(errorOf(r), "library"); return; }
+    if (setOpened(payloadOf(r))) { gotResult = true; renderAll(); schedule(); }
+  });
+  bridge.on("ui/notifications/host-context-changed", applyContext);
+  bridge.on("ui/resource-teardown", function () { clearTimeout(timers.queue); clearTimeout(timers.library); return {}; });
+
+  renderAll();
+  bridge.request("ui/initialize", {
+    protocolVersion: "2026-01-26",
+    appInfo: { name: "Pod TLDR library", version: "1" },
+    appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] }
+  }, 15000).then(function (r) {
+    host.ready = true;
+    host.caps = (r && r.hostCapabilities) || {};
+    host.info = (r && r.hostInfo) || {};
+    applyContext(r && r.hostContext);
+    bridge.notify("ui/notifications/initialized", {});
+    if (typeof ResizeObserver === "function") new ResizeObserver(reportSize).observe(document.querySelector(".app"));
+    reportSize();
+    // The tool result normally arrives right after this. If it doesn't, ask for the data directly.
+    setTimeout(function () {
+      if (!gotResult) connect().then(function () { schedule(); loadWatcher(); });
+    }, 1500);
+  }, function () {
+    state.conn = { code: "no_host" }; state.loaded = true;
+    renderAll();
+  });
+})();
+</script>
+</body>
+</html>

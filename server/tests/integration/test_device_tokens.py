@@ -193,3 +193,28 @@ async def test_concurrent_creations_still_stop_at_ten(new_user):
         if t["revoked_at"] is None
     ]
     assert len(live) == 10
+
+
+async def test_open_library_shows_queue_library_and_watcher(new_user, server, vid):
+    user = await new_user("view")
+    first = await user.call("open_library")
+    assert first["library"]["entries"] == [] and first["queue"]["entries"] == []
+    assert first["watcher"] is None
+
+    made = await user.call("create_device_token", name="desk")
+    # A token that has never asked is not a watcher yet.
+    assert (await user.call("open_library"))["watcher"] is None
+    await pending(server, made["token"])
+    waiting, done = vid(1), vid(2)
+    await user.call("enqueue", link=waiting)
+    await user.call("save_summary", item=done, summary=SUMMARY)
+
+    out = await user.call("open_library", limit=5)
+    assert [e["item"]["platform_id"] for e in out["queue"]["entries"]] == [waiting]
+    assert out["library"]["total"] == 1
+    assert out["watcher"]["name"] == "desk" and out["watcher"]["last_seen_at"]
+    assert "token" not in out["watcher"]
+
+    # A revoked watcher is not shown.
+    await user.call("revoke_device_token", token_id=made["device_token"]["token_id"])
+    assert (await user.call("open_library"))["watcher"] is None
