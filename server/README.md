@@ -14,7 +14,7 @@ A remote MCP server that owns the queue and the library of summaries. It stores 
 | `list_feed_episodes` | no | Read a podcast's RSS feed and list its episodes, newest first, each with the episode link to pass to `enqueue`. Saves nothing. |
 | `enqueue` | yes | Add a link to your queue. A failed entry goes back to `queued`; this is the retry. Adding an item someone else already summarized still queues a run of your own. |
 | `list_queue` | no | Your entries that are `queued`, `processing` or `failed`, oldest first. |
-| `claim_next` | yes | Take your oldest waiting entry, with a lease. Returns `entry: null` when nothing waits. |
+| `claim_next` | yes | Take your oldest waiting entry, with a lease (15 minutes by default; `podcast_lease_seconds` holds a podcast episode longer). Returns `entry: null` when nothing waits. |
 | `save_summary` | yes | Store a summary and mark the entry `done`. Also works for a link that was never queued. Nobody else receives it. |
 | `fail_job` | yes | Mark a waiting or running entry `failed` with a one-line reason. |
 | `list_library` | no | Your summarized items, newest first, paged, with text search and a rating filter. |

@@ -8,7 +8,7 @@ description: Summarize the links waiting in the user's Pod TLDR queue, up to 5 p
 The queue is on the Pod TLDR server. This run claims each waiting video or
 podcast episode, fetches its transcript here on the user's machine (for an
 episode with no transcript in its feed, by speech-to-text with the user's own
-key), writes the summary and saves it back.
+key, or with Whisper on this computer), writes the summary and saves it back.
 
 The library page's Summarize now button sends this session a small object
 from the page, `{"label": …, "request": "run_queue", "queued": n}`. It means
@@ -32,6 +32,15 @@ allowed that one command and no other shell command.
    > `/run-queue`, or turn on the queue watcher with `/library-setup` so it
    > runs by itself.
 
+   If the check's output has a line starting `stt: local`, podcasts are
+   transcribed on this computer, which is slow: in step 3, claim with
+   `podcast_lease_seconds: 3600`, and end the loop after the first podcast episode
+   (done or failed). If that line is `stt: local (model not downloaded)`,
+   the speech model is not on this computer yet: add `--no-model-download`
+   to every podcast command in step 3.4, so this run does not start a large
+   download, and at the end tell the user to run `/library-setup` to
+   download it.
+
 1. Read `${CLAUDE_PLUGIN_ROOT}/reference/pod-tldr.md` and find the Pod TLDR
    tools as it describes. This skill needs `get_settings`, `claim_next`,
    `save_summary` and `fail_job`. Match them by suffix: in an interactive
@@ -41,7 +50,9 @@ allowed that one command and no other shell command.
    they are not in the session, stop as that file says.
 2. Call `get_settings` once. Write every summary in its `summary_language`.
 3. Repeat up to 5 times:
-   1. Call `claim_next` with no arguments.
+   1. Call `claim_next`, with no arguments (or `podcast_lease_seconds: 3600`
+      when the check said `stt: local`: podcast episodes are then held for an
+      hour, other items for the usual 15 minutes).
    2. If `entry` is null, the queue is empty: stop the loop.
    3. If `entry.item.platform` is not `youtube` or `podcast`, call
       `fail_job` with `item: entry.item.item_id` and `error: "Only YouTube
@@ -54,14 +65,25 @@ allowed that one command and no other shell command.
       audio link), and add `--lang <entry.item.language>` when the language
       is set:
       `python3 ${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py "<platform_id>" --lang <language>`.
-      Speech-to-text can take a few minutes for a long episode.
+      Speech-to-text can take a few minutes for a long episode: run podcast
+      commands with the Bash tool's longest timeout (600000 ms). Exit code 5
+      means local speech-to-text is not finished yet (each run stops after
+      8 minutes and keeps its progress): run the same command again, as it
+      is, up to 5 runs in all. If it is still not done, call `fail_job` with
+      `error: "Local speech-to-text is still running; queue it again to
+      carry on."`.
       A long transcript is saved under `~/.cache/pod-tldr/transcripts/`;
       read it from there with the Read tool.
    5. If the script fails, call `fail_job` with `item: entry.item.item_id`
       and a one-line `error` (at most 200 characters, for example "The video
       has no captions."). If it exited with code 4 (no speech-to-text key),
-      use `error: "No speech-to-text key: add GROQ_API_KEY (or
-      DASHSCOPE_API_KEY for Chinese) to ~/.config/pod-tldr/keys.env."`.
+      use `error: "No speech-to-text set up: add GROQ_API_KEY (or
+      DASHSCOPE_API_KEY for Chinese), or POD_TLDR_STT=local, to
+      ~/.config/pod-tldr/keys.env."`. If its message says faster-whisper
+      is missing, use `error: "Local speech-to-text needs uv: install it
+      from https://docs.astral.sh/uv/."`. If it says the speech model is not
+      downloaded, use `error: "Local speech-to-text's model isn't downloaded
+      yet: run /library-setup, then queue this again."`.
       Go on to the next one.
    6. Write the summary as `pod-tldr.md` describes, following the `summarize`
       skill's guidelines (step 2 of `${CLAUDE_PLUGIN_ROOT}/skills/summarize/SKILL.md`).
@@ -73,8 +95,9 @@ allowed that one command and no other shell command.
    skill's "Podcast episodes" part says.
 
    Finish each claimed item with `save_summary` or `fail_job` before claiming
-   the next one. A claim is held for 15 minutes; after that another run may
-   take the video again.
+   the next one. A claim is held for 15 minutes (an hour for a podcast
+   episode with `podcast_lease_seconds: 3600`); after that another run may
+   take it again.
 4. Do not print the full summaries in chat. Report one line per video: its
    title, and "done" or "failed" with the reason. If the loop stopped after 5 videos, say that more may be
    waiting and that `/run-queue` continues. If `get_settings` has a `page_url`,

@@ -169,13 +169,18 @@ class Store:
             },
         )
 
-    async def claim_next(self, token: str, lease_seconds: int) -> dict | None:
+    async def claim_next(
+        self, token: str, lease_seconds: int, podcast_lease_seconds: int | None = None
+    ) -> dict | None:
         rows = await self._send(
             "POST",
             "/rpc/claim_next_entry",
             self._user(token),
             params={"select": ENTRY_SELECT},
-            json={"p_lease_seconds": lease_seconds},
+            json={
+                "p_lease_seconds": lease_seconds,
+                "p_podcast_lease_seconds": podcast_lease_seconds,
+            },
         )
         return rows[0] if rows else None
 

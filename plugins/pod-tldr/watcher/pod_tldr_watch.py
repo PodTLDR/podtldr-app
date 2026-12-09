@@ -57,6 +57,10 @@ from typing import Any
 DEFAULT_SERVER = "https://mcp.podtldr.app"
 DEFAULT_INTERVAL = 120
 RUN_TIMEOUT = 30 * 60
+# With local speech-to-text (POD_TLDR_STT=local) a run may need 5 rounds of 8
+# minutes and a summary; this lets it end with save_summary or fail_job inside
+# the 1-hour claim instead of being stopped half way.
+LOCAL_RUN_TIMEOUT = 55 * 60
 MAX_BACKOFF_MINUTES = 60
 LOG_LIMIT = 256 * 1024
 TOKEN_RE = re.compile(r"^ptd_[A-Za-z0-9_-]{43}$")
@@ -334,6 +338,35 @@ def child_env(claude: str) -> dict:
     return env
 
 
+def keys_file() -> Path:
+    """The plugin's keys file, as the transcript script finds it."""
+    if os.environ.get("POD_TLDR_KEYS_FILE"):
+        return Path(os.path.expanduser(os.environ["POD_TLDR_KEYS_FILE"]))
+    return config_dir() / "keys.env"
+
+
+def local_stt() -> bool:
+    """True when POD_TLDR_STT=local, in the environment or the keys file."""
+    value = os.environ.get("POD_TLDR_STT", "").strip()
+    if not value:
+        try:
+            lines = keys_file().read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            lines = []
+        for line in lines:
+            line = line.strip()
+            if line.startswith("export "):
+                line = line[len("export ") :]
+            k, sep, v = line.partition("=")
+            if sep and k.strip() == "POD_TLDR_STT":
+                value = v.strip().strip("'\"")
+    return value.lower() == "local"
+
+
+def run_timeout() -> int:
+    return LOCAL_RUN_TIMEOUT if local_stt() else RUN_TIMEOUT
+
+
 def run_claude(cfg: dict) -> tuple:
     """Start the headless queue run. Returns (exit code, last lines of its output)."""
     claude = cfg.get("claude") or shutil.which("claude")
@@ -346,6 +379,7 @@ def run_claude(cfg: dict) -> tuple:
             f"{claude_dir() / 'plugins'}; install the plugin for your user."
         )
     env = child_env(claude)
+    limit = run_timeout()
     cwd = state_dir()
     cwd.mkdir(parents=True, exist_ok=True)
     try:
@@ -356,11 +390,11 @@ def run_claude(cfg: dict) -> tuple:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            timeout=RUN_TIMEOUT,
+            timeout=limit,
         )
     except subprocess.TimeoutExpired as e:
         out = e.output.decode("utf-8", "replace") if e.output else ""
-        return 124, out[-2000:] + f"\n(stopped after {RUN_TIMEOUT // 60} minutes)"
+        return 124, out[-2000:] + f"\n(stopped after {limit // 60} minutes)"
     except OSError as e:
         return NO_CLAUDE, f"could not start claude: {e}"
     return p.returncode, p.stdout.decode("utf-8", "replace")[-2000:]
@@ -525,7 +559,7 @@ def systemd_units(interval: int, claude: str) -> dict:
         "Type=oneshot\n"
         f'ExecStart="{exe}" "{script}" tick\n'
         f'Environment="PATH={_path_for(claude)}"\n'
-        f"TimeoutStartSec={RUN_TIMEOUT + 300}\n"
+        f"TimeoutStartSec={LOCAL_RUN_TIMEOUT + 300}\n"
         "SuccessExitStatus=1 2 3\n"
     )
     timer = (

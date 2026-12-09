@@ -7,14 +7,19 @@
 
 Usage: fetch_transcript.py <url-or-id> [--lang en,es] [--max-chars N]
        fetch_transcript.py --check
+       fetch_transcript.py --prepare-local
 
 Any other link (a podcast episode, <feed URL>#guid=<guid>, an episode's audio
 file, or a feed URL to list) is handed to fetch_audio_transcript.py next to
-this file, so one command serves every platform. --lang and --stt pass through.
+this file, so one command serves every platform. --lang, --stt and
+--no-model-download pass through, and --prepare-local (install local
+speech-to-text and download its model now) goes to that script too.
 
 --check only says whether this machine can fetch transcripts: it exits 3 in a
 Claude Code cloud session (CLAUDE_CODE_REMOTE is set), where YouTube blocks
-the requests, and 0 otherwise. It fetches nothing.
+the requests, and 0 otherwise. It fetches nothing. It also prints
+`stt: <provider>` when POD_TLDR_STT chooses podcasts' speech-to-text, and
+`stt: local (model not downloaded)` when local speech-to-text has no model yet.
 
 Long transcripts are written to ~/.cache/pod-tldr/transcripts/, one fixed
 place, so a headless run can be allowed to read exactly that folder.
@@ -251,6 +256,16 @@ def check():
         )
         sys.exit(3)
     print(f"local: python {sys.version.split()[0]}")
+    # Which speech-to-text podcasts get by default, when one is chosen (POD_TLDR_STT).
+    # run-queue holds podcast claims longer when it is `local`.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from fetch_audio_transcript import local_model_ready, stt_preference
+
+    pref = stt_preference()
+    if pref == "local" and not local_model_ready():
+        print("stt: local (model not downloaded)")
+    elif pref:
+        print(f"stt: {pref}")
     sys.exit(0)
 
 
@@ -263,14 +278,25 @@ def transcript_dir():
 def main():
     if sys.argv[1:] == ["--check"]:
         check()
+    if sys.argv[1:] == ["--prepare-local"]:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import fetch_audio_transcript
+
+        fetch_audio_transcript.main(["--prepare-local"])
+        return
     ap = argparse.ArgumentParser()
     ap.add_argument("video")
     ap.add_argument("--lang", default=None, help="preferred languages, default en")
     ap.add_argument(
         "--stt",
-        choices=("auto", "groq", "dashscope"),
+        choices=("auto", "groq", "dashscope", "local"),
         default="auto",
         help="podcasts only: which speech-to-text service to use",
+    )
+    ap.add_argument(
+        "--no-model-download",
+        action="store_true",
+        help="podcasts only: fail instead of downloading the local speech model",
     )
     ap.add_argument(
         "--max-chars",
@@ -286,6 +312,8 @@ def main():
         import fetch_audio_transcript
 
         args = [a.video, "--max-chars", str(a.max_chars), "--stt", a.stt]
+        if a.no_model_download:
+            args.append("--no-model-download")
         if a.lang:
             args += ["--lang", a.lang.split(",")[0].strip()]
         fetch_audio_transcript.main(args)
