@@ -599,6 +599,10 @@ class FeedEpisodeOut(BaseModel):
     has_transcript: bool = Field(
         description="True when the feed publishes a transcript for this episode."
     )
+    thumbnail_url: str | None = Field(
+        None,
+        description="An https link to the episode's cover image, else the show's.",
+    )
 
 
 class FeedEpisodesResult(BaseModel):
@@ -607,6 +611,9 @@ class FeedEpisodesResult(BaseModel):
     author: str | None = None
     language: str | None = None
     show_url: str | None = Field(None, description="The show's own web page.")
+    thumbnail_url: str | None = Field(
+        None, description="An https link to the show's cover image."
+    )
     total: int = Field(description="Number of episodes in the feed.")
     episodes: list[FeedEpisodeOut] = Field(
         description="Newest first, at most limit of them."
