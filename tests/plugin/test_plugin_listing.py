@@ -44,3 +44,36 @@ def test_transcript_api_is_pinned_the_same_everywhere():
         )
         assert installs, f"{path.name} has no pip install line"
         assert all(i == "==" + pin for i in installs), (path.name, installs)
+
+
+AUDIO = PLUGIN / "skills" / "summarize" / "scripts" / "fetch_audio_transcript.py"
+
+
+def header_dependencies(path: Path) -> list[str]:
+    block = re.search(r"^# /// script\n(.*?)^# ///$", path.read_text(), re.M | re.S)
+    toml = "\n".join(line[2:] for line in block.group(1).splitlines())
+    deps = re.search(r"^dependencies = \[(.*?)\]", toml, re.M | re.S).group(1)
+    return re.findall(r'"([^"]+)"', deps)
+
+
+def test_every_script_dependency_is_pinned_exactly():
+    for path in (SCRIPT, AUDIO):
+        deps = header_dependencies(path)
+        assert deps, path.name
+        for dep in deps:
+            assert re.match(r"^[\w.-]+==[\w.]+(;.+)?$", dep), (path.name, dep)
+
+
+def test_av_install_hint_matches_the_header():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("fat_pins", AUDIO)
+    fat = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fat)
+    header = {
+        d.split("==")[1].split(";")[0]
+        for d in header_dependencies(AUDIO)
+        if d.startswith("av==")
+    }
+    assert header == {*fat.AV_PINS.values(), "18.1.1"}
+    assert fat.AV_PIN in fat.LOCAL_DEPS

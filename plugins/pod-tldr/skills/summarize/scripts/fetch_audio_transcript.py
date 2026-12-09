@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.9"
-# dependencies = ["faster-whisper==1.2.1", "av<19"]
+# dependencies = [
+#     "faster-whisper==1.2.1",
+#     "av==15.1.0; python_version < '3.10'",
+#     "av==17.1.0; python_version == '3.10'",
+#     "av==18.1.1; python_version >= '3.11'",
+# ]
 # [tool.uv]
 # exclude-newer = "2026-12-01T00:00:00Z"
 # ///
@@ -125,7 +130,11 @@ LOCAL_PIN = f"faster-whisper=={LOCAL_VERSION}"
 # most); a download it cannot finish carries on when it is run again.
 PREPARE_BUDGET = 540
 # PyAV 19 dropped an argument faster-whisper 1.2.1 passes when it opens audio.
-LOCAL_DEPS = f"{LOCAL_PIN} 'av<19'"
+# These are the releases uv resolves for each Python under the header's
+# exclude-newer date; the header pins the same ones.
+AV_PINS = {(3, 9): "15.1.0", (3, 10): "17.1.0"}
+AV_PIN = "av==" + AV_PINS.get(sys.version_info[:2], "18.1.1")
+LOCAL_DEPS = f"{LOCAL_PIN} {AV_PIN}"
 UV_RERUN_ENV = "POD_TLDR_UV_RERUN"
 # A round past its deadline still finishes an episode with less than this many
 # seconds of audio left.
