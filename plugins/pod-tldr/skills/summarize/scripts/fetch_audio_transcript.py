@@ -1230,7 +1230,7 @@ def _save(fh, rec):
 
 
 def transcribe_local(
-    audio_url, language, deadline, argv, device=None, allow_download=True, locked=False
+    audio_url, language, deadline, argv, device=None, allow_download=True
 ):
     """Whisper on this computer, in rounds that each end by the deadline.
 
@@ -1242,13 +1242,17 @@ def transcribe_local(
     stopped before it saved the summary, takes it from there instead of transcribing again.
 
     One process at a time works on an episode: a second one (say /summarize while the
-    queue watcher is on the same link) stops at once instead of writing the same files."""
-    if not locked:
-        with _episode_lock(audio_url):
-            return transcribe_local(
-                audio_url, language, deadline, argv, device, allow_download, True
-            )
+    queue watcher is on the same link) stops at once instead of writing the same files.
+    The engine is loaded first: when that reruns this script under uv, the lock is taken
+    by the process that transcribes, not by the one waiting for it."""
     fw = load_engine(argv, deadline)
+    with _episode_lock(audio_url):
+        return _transcribe_locked(
+            fw, audio_url, language, deadline, device, allow_download
+        )
+
+
+def _transcribe_locked(fw, audio_url, language, deadline, device, allow_download):
     device = device or local_device()
     model_name = local_model_name(device)
     whisper_lang = whisper_language(fw, language)
@@ -1310,8 +1314,8 @@ def transcribe_local(
             except OSError:
                 pass
             _mark_gpu_failed()
-            return transcribe_local(
-                audio_url, language, deadline, argv, "cpu", allow_download, True
+            return _transcribe_locked(
+                fw, audio_url, language, deadline, "cpu", allow_download
             )
         clean_up()
         raise Failed(

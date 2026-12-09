@@ -1187,6 +1187,59 @@ def test_missing_faster_whisper_reruns_under_uv(net, capsys, monkeypatch):
     assert fat.LOCAL_BUDGET - 30 < left <= fat.LOCAL_BUDGET + 1
 
 
+# The uv child, as a real second process: faster-whisper "loads" there (a stand-in
+# module), and it goes through transcribe_local, lock included, to the transcript an
+# earlier run finished. Its argv: this scripts folder and the audio link.
+UV_CHILD = """
+import sys, time, types
+sys.modules["faster_whisper"] = types.ModuleType("faster_whisper")
+sys.path.insert(0, sys.argv[1])
+import fetch_audio_transcript as fat
+segs, lang, detail = fat.transcribe_local(sys.argv[2], "en", time.monotonic() + 60, [])
+print(segs, lang, detail)
+"""
+
+
+def test_the_uv_child_gets_the_episode_lock(net, capsys, monkeypatch):
+    # Regression: the parent took the episode's lock and then reran under uv, so the
+    # child found it held and every local run through uv failed with exit 1.
+    import subprocess
+
+    no_engine(monkeypatch)
+    monkeypatch.setattr(fat, "find_uv", lambda: "/opt/uv")
+    monkeypatch.setenv("POD_TLDR_LOCAL_DEVICE", "cpu")
+    audio = "https://cdn.example.com/ep1.mp3"
+    key = fat.hashlib.sha256(audio.encode()).hexdigest()[:16]
+    model_key = fat.hashlib.sha256(b"small").hexdigest()[:8]
+    progress = Path(fat.stt_cache_dir()) / f"{key}-{model_key}.jsonl"
+    progress.write_text(
+        '{"lang": "en"}\n{"s": 0.0, "e": 4.5, "t": " Hello there."}\n{"done": true}\n'
+    )
+    child = {}
+
+    def real_child(cmd, env):
+        assert cmd[:4] == ["/opt/uv", "run", "--quiet", "--script"]
+        done = subprocess.run(
+            [sys.executable, "-c", UV_CHILD, str(SCRIPTS), audio],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        child.update(code=done.returncode, out=done.stdout, err=done.stderr)
+        return done.returncode
+
+    monkeypatch.setattr(fat.subprocess, "call", real_child)
+    net(audio_routes()[1])
+    code, _, _ = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert child["code"] == 0, child["err"]
+    assert "Hello there." in child["out"] and "local, CPU" in child["out"]
+    assert code == 0
+    # And the lock is free again for the next run.
+    with fat._episode_lock(audio):
+        pass
+
+
 def test_a_failed_uv_install_is_a_clear_failure(net, capsys, monkeypatch):
     no_engine(monkeypatch)
     monkeypatch.setattr(fat, "find_uv", lambda: "/opt/uv")
