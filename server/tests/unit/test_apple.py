@@ -257,12 +257,10 @@ async def test_guid_not_in_the_feed_is_its_bare_audio_link():
     meta = await resolve(LINK, stub)
     assert meta.stored_as == REG.match(AUDIO)
     assert meta.stored_as.platform == "podcast"
-    assert meta.aliases == (("apple_podcasts", EPISODE),)
     # Stored as a pasted audio link is: the file may be another show's, and items
-    # are shared, so nothing Apple or the feed says about it is written.
-    assert meta == ItemMetadata(
-        aliases=(("apple_podcasts", EPISODE),), stored_as=meta.stored_as
-    )
+    # are shared, so nothing Apple or the feed says about it is written. Not even
+    # the Apple alias, or a later feed listing of the guid would follow it here.
+    assert meta == ItemMetadata(stored_as=meta.stored_as)
 
 
 @pytest.mark.parametrize(

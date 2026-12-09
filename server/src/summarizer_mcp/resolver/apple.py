@@ -21,8 +21,8 @@ Finding the feed and the guid:
 3. The feed is read through ``PodcastFeedProvider`` (so through ``netguard``).
    If the feed was read and the guid is not in it (some feeds list only the
    latest few episodes), the episode's audio link is stored instead, as a
-   pasted audio link is: with no title, show or artwork, because that file may
-   belong to another show (see ``from_feed``). A feed that cannot be read
+   pasted audio link is: with no title, show or artwork, and with no Apple
+   alias, because that file may belong to another show (see ``from_feed``). A feed that cannot be read
    refuses the link and stores nothing, so a later try can still find the
    feed episode.
 
@@ -322,18 +322,20 @@ class ApplePodcastsProvider:
             raise ItemNotFound("Apple Podcasts has no such episode.")
         if not found.feed_url:
             raise ResolveError(APPLE_ONLY)
-        resolved = await self.from_feed(found, http)
-        # The alias is Apple's own id for this episode; only Apple assigns it, and
-        # a user can only name it. It points at the item Apple's catalog names, so
-        # storing it lets the next Apple link to this episode resolve without
-        # asking anyone, and it cannot rename or take over anything.
+        resolved, in_feed = await self.from_feed(found, http)
+        aliases = resolved.metadata.aliases
+        if in_feed:
+            # The alias is Apple's own id for this episode; only Apple assigns it,
+            # and a user can only name it. It lets the next Apple link to this
+            # episode resolve without asking anyone.
+            # Never for the bare audio fallback: that item has no title, so the
+            # Apple link is looked up again next time, and once the feed lists the
+            # guid the feed episode's details would follow the alias onto the
+            # audio item, renaming whichever show's file it is for everyone.
+            aliases = (*aliases, (PLATFORM, match.platform_id))
         return Resolved(
             resolved.item,
-            replace(
-                resolved.metadata,
-                aliases=(*resolved.metadata.aliases, (PLATFORM, match.platform_id)),
-                stored_as=resolved.item,
-            ),
+            replace(resolved.metadata, aliases=aliases, stored_as=resolved.item),
         )
 
     async def _get(
@@ -387,8 +389,10 @@ class ApplePodcastsProvider:
         # An unknown episode id redirects to the show's page, which has no such episode.
         return episode_from_page(body, show, episode)
 
-    async def from_feed(self, found: AppleEpisode, http: httpx.AsyncClient) -> Resolved:
-        """The feed episode with this guid, else (only if the feed was read and lacks it) the audio link.
+    async def from_feed(
+        self, found: AppleEpisode, http: httpx.AsyncClient
+    ) -> tuple[Resolved, bool]:
+        """(item, True) for the feed episode with this guid, else (only if the feed was read and lacks it) (audio link, False).
 
         ResolveError when the feed cannot be read: nothing is stored then, so the
         Apple id is never tied to a stand-in while its feed episode may exist."""
@@ -410,7 +414,7 @@ class ApplePodcastsProvider:
             # shared thumbnail does not flip between the two.
             return Resolved(
                 m, replace(meta, thumbnail_url=meta.thumbnail_url or found.artwork)
-            )
+            ), True
         m = self._feed_match(found.audio_url)
         if m is None or not is_audio_path(urlsplit(m.platform_id).path):
             raise ResolveError(NOT_IN_FEED)
@@ -420,7 +424,7 @@ class ApplePodcastsProvider:
         # so it may be another show's file, and items are shared: describing it
         # here would rename that show's item for everyone (see feed.py). The
         # summary supplies the title later.
-        return Resolved(m, ItemMetadata())
+        return Resolved(m, ItemMetadata()), False
 
     def _feed_match(self, link: str | None) -> LinkMatch | None:
         url = parse_link(link) if link else None

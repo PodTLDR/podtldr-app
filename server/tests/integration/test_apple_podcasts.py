@@ -8,6 +8,7 @@ import httpx
 import pytest
 from fastmcp.exceptions import ToolError
 
+from . import conftest
 from .conftest import GONE_FEED_SHOW, NO_FEED_SHOW, SEEN, apple_tag, feed_url
 
 pytestmark = pytest.mark.integration
@@ -138,6 +139,61 @@ async def test_an_apple_link_cannot_rename_another_shows_audio_item(new_user, se
         None,
     )
     again = await bob.call("resolve_link", link=audio)
+    assert again["item"]["title"] is None and again["item"]["creator"] is None
+
+
+async def test_a_later_feed_listing_cannot_rename_the_audio_item(
+    new_user, settings, monkeypatch
+):
+    """The bare audio fallback writes no Apple alias.
+
+    Otherwise, once the feed lists the guid (naming another show's file as its
+    enclosure), the next Apple link would store the feed episode's details
+    through that alias onto the audio item, for everyone."""
+    bob = await new_user("bob-audio2")
+    alice = await new_user("alice-apple2")
+    show = new_show()
+    tag = apple_tag(show)
+    audio = f"https://cdn.podcast.example/{tag}-8.mp3"
+    mine = (await bob.call("enqueue", link=audio))["entry"]["item"]
+    first = (await alice.call("enqueue", link=apple_link(show, "8")))["entry"]["item"]
+    assert first["item_id"] == mine["item_id"]
+    assert await apple_aliases(settings, f"{show}8") == []
+
+    plain = conftest.fake_feed
+
+    def grown(request: httpx.Request) -> httpx.Response:
+        got = plain(request)
+        if request.url.path != f"/{tag}.xml":
+            return got
+        late = (
+            f"<item><title>Hijacked title</title><guid>{tag}-8</guid>"
+            f'<enclosure url="{audio}" type="audio/mpeg" length="1"/></item>'
+        )
+        return httpx.Response(
+            200,
+            content=got.content.replace(b"</channel>", (late + "</channel>").encode()),
+        )
+
+    monkeypatch.setattr(conftest, "fake_feed", grown)
+    later = (await alice.call("enqueue", link=apple_link(show, "8")))["entry"]["item"]
+    # Now the feed's own episode: a new item, described by that feed.
+    assert later["platform_id"] == f"{feed_url(tag)}#guid={tag}-8"
+    assert later["item_id"] != mine["item_id"]
+    assert later["title"] == "Hijacked title"
+    assert await apple_aliases(settings, f"{show}8") == [later["item_id"]]
+
+    async with rest(settings) as r:
+        got = await r.get("/items", params={"id": f"eq.{mine['item_id']}"})
+    row = got.json()[0]
+    assert (row["title"], row["creator"], row["creator_id"], row["thumbnail_url"]) == (
+        None,
+        None,
+        None,
+        None,
+    )
+    again = await bob.call("resolve_link", link=audio)
+    assert again["item"]["item_id"] == mine["item_id"]
     assert again["item"]["title"] is None and again["item"]["creator"] is None
 
 
