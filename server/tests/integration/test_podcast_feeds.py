@@ -23,11 +23,14 @@ async def test_list_feed_episodes_gives_links_newest_first(alice, tag):
     assert r["feed_url"] == feed_url(tag)
     assert (r["title"], r["language"], r["total"]) == (f"Show {tag}", "en", 2)
     assert r["show_url"] == f"https://show.podcast.example/{tag}"
+    assert r["thumbnail_url"] == f"https://img.podcast.example/{tag}.jpg"
     newest, older = r["episodes"]
     assert newest["link"] == f"{feed_url(tag)}#guid={tag}-2"
     assert newest["has_transcript"] is True and older["has_transcript"] is False
     assert older["duration_seconds"] == 2700
     assert older["audio_url"] == f"https://cdn.podcast.example/{tag}-1.mp3"
+    assert newest["thumbnail_url"] == f"https://img.podcast.example/{tag}-2.jpg"
+    assert older["thumbnail_url"] == f"https://img.podcast.example/{tag}.jpg"
     one = await alice.call("list_feed_episodes", feed=feed_url(tag), limit=1)
     assert len(one["episodes"]) == 1 and one["total"] == 2
 
@@ -71,6 +74,8 @@ async def test_episode_is_queued_claimed_and_saved(new_user, tag):
     assert item["duration_seconds"] == 2700 and item["language"] == "en"
     assert item["published_at"].startswith("2025-12-01T10:00:00")
     assert item["source_category"] == "Technology"
+    # No cover of its own: the show's.
+    assert item["thumbnail_url"] == f"https://img.podcast.example/{tag}.jpg"
 
     # The audio file link is its own item: a feed's enclosure is not trusted as an alias.
     again = await user.call("enqueue", link=f"https://cdn.podcast.example/{tag}-1.mp3")
