@@ -7,18 +7,20 @@ Paste a YouTube URL or a podcast episode and get a bottom line, ranked key ideas
 **Runs on your computer**
 
 - **The transcript scripts** (`skills/summarize/scripts/fetch_transcript.py`, and `fetch_audio_transcript.py` for podcasts), when you summarize or run the queue in Claude Code. If `youtube-transcript-api` is missing and `uv` is on your PATH, the script reruns itself with `uv run --script`, which downloads `youtube-transcript-api==1.2.6` from PyPI into uv's cache.
+- **Local speech-to-text**, only if you turn it on (`--stt local` or `POD_TLDR_STT=local`). `fetch_audio_transcript.py` reruns itself with `uv run --script`, which downloads `faster-whisper==1.2.1` and `av<19` from PyPI into uv's cache, and transcribes the audio on your computer. It keeps its progress in `~/.cache/pod-tldr/stt/`.
 - **The queue watcher** (`watcher/pod_tldr_watch.py`), only if you turn it on in `/library-setup`. It installs a timer that runs every 2 minutes: a systemd user timer (`~/.config/systemd/user/pod-tldr-watch.timer`) on Linux, a LaunchAgent (`~/Library/LaunchAgents/app.podtldr.watch.plist`) on macOS, or a crontab line it prints for you to add. When links are waiting, the timer starts a headless `claude -p "/pod-tldr:run-queue"` run. Its `--allowedTools` lets it use, without asking, only the transcript script, the plugin's files, `~/.cache/pod-tldr/transcripts/` and the four queue tools; anything your own Claude Code settings already allow is allowed there too. It changes no Claude Code settings. Remove it with `/library-setup` or `python3 ~/.local/state/pod-tldr/pod_tldr_watch.py uninstall`.
 - **A fixed schedule instead of the watcher**, only if you choose it in `/library-setup` (for example on Windows). Claude either creates a scheduled task in the Claude desktop app that runs `/run-queue`, or gives you a crontab line to add yourself that runs the same headless `claude -p "/pod-tldr:run-queue"` with the same `--allowedTools`. Each run is a full Claude session even when the queue is empty. Remove it in the desktop app's scheduled tasks, or delete the crontab line.
 
 **Sends**
 
 - **To `mcp.podtldr.app` (Pod TLDR's server):** the plugin's connector (`https://mcp.podtldr.app/mcp`) sends your links, the summaries Claude writes and your settings, after you sign in. If the watcher is on, it also sends `GET https://mcp.podtldr.app/watch/pending` every 2 minutes with this computer's device token (stored in `~/.config/pod-tldr/token`, readable only by you), and gets back only how many links are waiting.
-- **To a speech-to-text service you choose, only for podcasts without a transcript:** the episode's audio goes to Groq or Alibaba Cloud Model Studio with your own API key. Without a key, nothing is sent.
+- **To a speech-to-text service you choose, only for podcasts without a transcript:** the episode's audio goes to Groq or Alibaba Cloud Model Studio with your own API key. Without a key, or with local speech-to-text, nothing is sent.
 
 **Fetches**
 
 - **From YouTube:** the video's transcript (captions), its title and channel (oEmbed), and its watch page for the channel ID and publish date.
 - **For podcasts:** the feed, its transcript file, or the episode's audio, from the podcast's own hosts.
+- **For local speech-to-text only:** a Whisper model from Hugging Face into its cache (about 0.5 GB, or 1.6 GB on an NVIDIA GPU), once. Queue runs never start this download.
 
 See the [privacy policy](https://mcp.podtldr.app/privacy) for what Pod TLDR keeps.
 

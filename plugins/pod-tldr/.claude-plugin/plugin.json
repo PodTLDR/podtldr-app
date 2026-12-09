@@ -1,7 +1,7 @@
 {
   "name": "pod-tldr",
   "displayName": "Pod TLDR",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Summarize YouTube videos from their transcripts into your Pod TLDR library, with a queue and a library page in claude.ai.",
   "author": {
     "name": "Pod TLDR",
