@@ -328,7 +328,8 @@ def _store_failure(e: StoreError) -> ToolError:
         return ToolError(
             "Your Pod TLDR sign-in has expired. Reconnect Pod TLDR (in Claude Code, "
             "run /mcp and pick Pod TLDR; in claude.ai, open Settings, then "
-            "Connectors), then retry."
+            "Connectors; in another app, sign in to Pod TLDR again in its MCP "
+            "server or connector settings), then retry."
         )
     if e.status == 429:
         return ToolError(

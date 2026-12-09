@@ -17,6 +17,7 @@ def test_expired_sign_in_says_how_to_reconnect(status, code):
     m = message(status, code)
     assert "sign-in has expired" in m
     assert "/mcp" in m and "Connectors" in m
+    assert "another app" in m
 
 
 def test_rate_limit_says_to_wait():
