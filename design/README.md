@@ -1,13 +1,13 @@
 # Pod TLDR design system
 
-One look for every Pod TLDR surface: the library page (`plugins/pod-tldr/page/index.html`), the server's sign-in and consent page, and its privacy and terms pages (`server/src/summarizer_mcp/static/`), and the podtldr.app homepage (`site/`). The library redesign canvas these rules come from is [Pod TLDR library redesign](https://claude.ai/artifact/4MdgZaMUtaSyN1Kd2AbFT1).
+One look for every Pod TLDR surface: the library view (`server/src/summarizer_mcp/view/library.html`), the old library page (`plugins/pod-tldr/page/index.html`), the server's sign-in and consent page, and its privacy and terms pages (`server/src/summarizer_mcp/static/`), and the podtldr.app homepage (`site/`). The library redesign canvas these rules come from is [Pod TLDR library redesign](https://claude.ai/artifact/4MdgZaMUtaSyN1Kd2AbFT1).
 
 | File | What it is |
 |---|---|
 | [`tokens.css`](tokens.css) | Every color and font token, light and dark. The source of truth. |
 | [`logo.svg`](logo.svg) | The mark: the mint ring. |
 
-Each surface keeps its own copy of the tokens it uses, because none of them can load this folder: the library page is published as a single file, and the server pages may only load files the server serves. [`tests/plugin/test_design_tokens.py`](../tests/plugin/test_design_tokens.py) fails when a copy drifts from `tokens.css`. To change a color, change it here first, then in each copy.
+Each surface keeps its own copy of the tokens it uses, because none of them can load this folder: the library view and the old page are single files, and the server pages may only load files the server serves. [`tests/plugin/test_design_tokens.py`](../tests/plugin/test_design_tokens.py) fails when a copy drifts from `tokens.css`. To change a color, change it here first, then in each copy.
 
 ## Voice
 
@@ -41,7 +41,7 @@ Every text pair passes WCAG AA (4.5:1) in both themes. Ratings are told apart by
 
 ## Type
 
-**Geist** for everything, **Geist Mono** for counts, clock times, durations and keyboard keys (`font-variant-numeric: tabular-nums`). The library page loads both from Google Fonts. The server pages can't, because their security policy allows no outside fonts, so the server serves its own copies (`server/src/summarizer_mcp/static/vendor/geist-*.woff2`, Latin, variable weight, SIL Open Font License). Anything outside Latin falls back to the system UI font.
+**Geist** for everything, **Geist Mono** for counts, clock times, durations and keyboard keys (`font-variant-numeric: tabular-nums`). The old library page loads both from Google Fonts. The server pages can't, because their security policy allows no outside fonts, so the server serves its own copies (`server/src/summarizer_mcp/static/vendor/geist-*.woff2`, Latin, variable weight, SIL Open Font License); the library view loads the same files from `/view/fonts/`. Anything outside Latin falls back to the system UI font.
 
 | Role | Size / weight | Notes |
 |---|---|---|

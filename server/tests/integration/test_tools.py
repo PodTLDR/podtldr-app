@@ -31,6 +31,7 @@ TOOLS = {
     "create_device_token": (False, False),
     "list_device_tokens": (True, None),
     "revoke_device_token": (False, True),
+    "open_library": (True, False),
 }
 
 

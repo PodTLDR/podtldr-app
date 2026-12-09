@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TOKENS = ROOT / "design" / "tokens.css"
 COPIES = [
     ROOT / "plugins" / "pod-tldr" / "page" / "index.html",
+    ROOT / "server" / "src" / "summarizer_mcp" / "view" / "library.html",
     ROOT / "server" / "src" / "summarizer_mcp" / "static" / "consent.css",
     ROOT / "site" / "style.css",
 ]

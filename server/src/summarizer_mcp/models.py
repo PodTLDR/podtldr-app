@@ -701,3 +701,23 @@ class DeviceTokenList(BaseModel):
 class DeviceTokenRevoked(BaseModel):
     revoked: bool = Field(description="False if no token of yours has that id.")
     device_token: DeviceTokenOut | None = None
+
+
+# ------------------------------------------------------------------ the library view
+
+
+class WatcherOut(BaseModel):
+    name: str = Field(description="The computer's name, as given to its device token.")
+    last_seen_at: str = Field(
+        description="When that computer's queue watcher last asked the server."
+    )
+
+
+class LibraryView(BaseModel):
+    library: LibraryResult = Field(description="The first page of your library.")
+    queue: QueueResult = Field(
+        description="Your entries that are queued, processing or failed."
+    )
+    watcher: WatcherOut | None = Field(
+        description="The queue watcher that asked most recently, or null if none has."
+    )
