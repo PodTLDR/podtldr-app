@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.9"
+# dependencies = ["faster-whisper==1.2.1", "av<19"]
+# [tool.uv]
+# exclude-newer = "2026-12-01T00:00:00Z"
+# ///
 """Fetch a podcast episode's transcript as timestamped text.
 
-Usage: fetch_audio_transcript.py <episode> [--lang zh] [--stt auto|groq|dashscope] [--max-chars N]
+Usage: fetch_audio_transcript.py <episode> [--lang zh] [--stt auto|groq|dashscope|local] [--max-chars N]
+                                 [--no-model-download]
        fetch_audio_transcript.py <feed URL>             (lists the feed's episodes)
+       fetch_audio_transcript.py --prepare-local        (installs local speech-to-text now)
 
 <episode> is an episode link, <feed URL>#guid=<guid> (the Pod TLDR library page
 and list_feed_episodes give these), or the episode's audio file link.
@@ -16,14 +24,17 @@ written to ~/.cache/pod-tldr/transcripts/ instead of stdout.
 Where the transcript comes from, in order:
   1. The feed's own <podcast:transcript> (SRT, WebVTT or JSON, which have
      timestamps). Free, and about 1 episode in 20 has one.
-  2. Speech-to-text on this computer's network, with the user's own key:
+  2. Speech-to-text, one of:
        - Groq Whisper (whisper-large-v3-turbo) for English and most languages,
          key GROQ_API_KEY;
        - Alibaba Cloud Model Studio fun-asr for Chinese (feed language zh*,
-         or --lang zh), key DASHSCOPE_API_KEY.
-     Keys come from the environment, or from a KEY=value line in
+         or --lang zh), key DASHSCOPE_API_KEY;
+       - local: faster-whisper on this computer, no key and no cost
+         (--stt local, or POD_TLDR_STT=local). See "Local speech-to-text".
+     Keys and settings come from the environment, or from a KEY=value line in
      ~/.config/pod-tldr/keys.env (POD_TLDR_KEYS_FILE overrides the path). The
-     queue watcher's runs see only the file.
+     queue watcher's runs see only the file. POD_TLDR_STT=groq|dashscope|local
+     there makes `--stt auto` (the default) always use that one.
   3. A plain-text or HTML transcript from the feed, without timestamps, when
      there is no key for speech-to-text.
 
@@ -33,10 +44,32 @@ and every chunk's timestamps are shifted by its start. Without ffmpeg a file
 over the limit is refused with a message saying so. fun-asr reads the audio
 from its public link itself, so nothing is downloaded or split for it.
 
-Exit codes: 0 done, 1 failed, 2 a feed URL without an episode (the episodes
-are listed), 4 no speech-to-text key.
+Local speech-to-text runs faster-whisper (CTranslate2): the model
+`large-v3-turbo` on an NVIDIA GPU with CUDA 12 libraries, `small` on the CPU
+(POD_TLDR_LOCAL_MODEL overrides it, e.g. base or medium;
+POD_TLDR_LOCAL_DEVICE=cpu|cuda forces the device). The first run downloads the
+model into the Hugging Face cache (about 0.5 GB for small, 1.6 GB for
+large-v3-turbo). It reads the audio itself, so ffmpeg is not needed. One run
+works for at most POD_TLDR_LOCAL_STT_TIMEOUT seconds (480), so it fits in one
+shell command; if the episode is not done by then, it keeps what it has under
+~/.cache/pod-tldr/stt/ and exits with code 5, and running the same command
+again carries on from there. A finished transcript stays there for 3 days (the
+audio does not), so running the episode again soon takes it from there.
+--prepare-local installs faster-whisper and downloads the model ahead (library
+setup runs it), checks that the model loads, and records it in
+~/.cache/pod-tldr/local-stt.json; exit 5 means the download is not finished
+and running it again carries on. With --no-model-download a run that would
+have to download the model fails with code 4 instead (queue runs use it, so an
+unattended run never starts a 0.5-1.6 GB download).
 
-Only the standard library is used, so this runs on any Python 3.9+.
+Exit codes: 0 done, 1 failed, 2 a feed URL without an episode (the episodes
+are listed), 4 no speech-to-text set up (no key, or faster-whisper missing),
+5 local speech-to-text not finished yet: run the same command again.
+
+The cloud paths use only the standard library, so they run on any Python 3.9+.
+Local speech-to-text needs faster-whisper: if this Python cannot import it and
+`uv` is installed, the script reruns itself with `uv run --script`, which
+installs the versions pinned in the header above into uv's cache.
 """
 
 from __future__ import annotations
@@ -64,7 +97,7 @@ from email.utils import parsedate_to_datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fetch_transcript import merge, transcript_dir, ts  # noqa: E402
 
-EXIT_FAILED, EXIT_PICK, EXIT_NO_KEY = 1, 2, 4
+EXIT_FAILED, EXIT_PICK, EXIT_NO_KEY, EXIT_AGAIN = 1, 2, 4, 5
 USER_AGENT = "pod-tldr/1.0 (+https://podtldr.app)"
 FEED_MAX = 32 * 1024 * 1024
 TRANSCRIPT_MAX = 10 * 1024 * 1024
@@ -81,6 +114,37 @@ CHUNK_SECONDS = int(os.environ.get("POD_TLDR_CHUNK_SECONDS", "1200"))
 # covers the whole run (feed, download, every upload, retry and poll), not just
 # the gaps between them, so no single slow call can outlast the claim.
 STT_DEADLINE = int(os.environ.get("POD_TLDR_STT_TIMEOUT", "780"))
+# Local speech-to-text is slower than the clouds, so it works in rounds: each
+# run stops after this many seconds and the next run carries on. Kept under the
+# shell tool's 10-minute limit for one command, with room for installing
+# faster-whisper first.
+LOCAL_BUDGET = int(os.environ.get("POD_TLDR_LOCAL_STT_TIMEOUT", "480"))
+LOCAL_VERSION = "1.2.1"
+LOCAL_PIN = f"faster-whisper=={LOCAL_VERSION}"
+# --prepare-local downloads the model ahead, in one shell command (10 minutes at
+# most); a download it cannot finish carries on when it is run again.
+PREPARE_BUDGET = 540
+# PyAV 19 dropped an argument faster-whisper 1.2.1 passes when it opens audio.
+LOCAL_DEPS = f"{LOCAL_PIN} 'av<19'"
+UV_RERUN_ENV = "POD_TLDR_UV_RERUN"
+# A round past its deadline still finishes an episode with less than this many
+# seconds of audio left.
+NEAR_END = 30
+# The uv rerun is part of the same round: the parent passes on its deadline
+# (a time.time() value) so the child does not start a fresh budget.
+DEADLINE_ENV = "POD_TLDR_LOCAL_DEADLINE"
+STT_CHOICES = ("auto", "groq", "dashscope", "local")
+# Download sizes, said before the first download.
+MODEL_GB = {
+    "tiny": 0.08,
+    "base": 0.15,
+    "small": 0.5,
+    "medium": 1.5,
+    "large-v3-turbo": 1.6,
+    "turbo": 1.6,
+    "large-v3": 3.1,
+    "distil-large-v3": 1.5,
+}
 AUDIO_EXT = (
     ".mp3",
     ".m4a",
@@ -94,6 +158,8 @@ AUDIO_EXT = (
     ".mp4",
 )
 TIMED_TYPES = ("srt", "subrip", "vtt", "json")
+# Language codes feeds use that Whisper knows by another code.
+WHISPER_ALIASES = {"nb": "no", "iw": "he", "in": "id", "ji": "yi", "fil": "tl"}
 CHINESE = re.compile(r"^(zh|yue|cmn|wuu|nan)(-|$)", re.I)
 WHISPER_LANG = {
     "english": "en",
@@ -200,11 +266,15 @@ def http_request(
     except urllib.error.HTTPError as e:
         return e.code, e.headers, e.read(65536)
     except (urllib.error.URLError, OSError) as e:
+        if deadline is not None:
+            remaining(deadline)  # a wait cut short by the deadline is "out of time"
         reason = getattr(e, "reason", e)
         raise Failed(
             f"could not reach {urllib.parse.urlsplit(url).hostname}: {reason}"
         ) from None
     with resp:
+        if to_file is not None and hasattr(to_file, "start"):
+            to_file.start(resp.status, resp.headers)
         length = resp.headers.get("Content-Length")
         if length and length.isdigit() and int(length) > max_bytes:
             raise Failed(f"{url[:120]} is too large ({int(length) // 1048576} MB)")
@@ -534,6 +604,7 @@ def keys_file():
 
 
 def api_key(name):
+    """A key or setting: from the environment, else a NAME=value line in the keys file."""
     if os.environ.get(name, "").strip():
         return os.environ[name].strip()
     path = keys_file()
@@ -558,7 +629,9 @@ def no_key(name, provider, signup):
     return Failed(
         f"speech-to-text needs a {provider} API key and none is set up. Get one at {signup}, "
         f"then put the line {name}=<your key> in {keys_file()} (then chmod 600 it), "
-        f"or export {name} in the shell that runs Claude Code. The queue watcher reads only the file.",
+        f"or export {name} in the shell that runs Claude Code. The queue watcher reads only the file. "
+        f"Or, with no key, run speech-to-text on this computer: add POD_TLDR_STT=local to that file "
+        f"(slower; the first run downloads a 0.5 GB model).",
         EXIT_NO_KEY,
     )
 
@@ -840,10 +913,622 @@ def transcribe_dashscope(audio_url, deadline):
     return segs, "zh", f"Alibaba {DASHSCOPE_MODEL}"
 
 
+def stt_preference():
+    """POD_TLDR_STT (groq, dashscope or local) from the environment or the keys file, or None."""
+    pref = (api_key("POD_TLDR_STT") or "").strip().lower()
+    return pref if pref in STT_CHOICES[1:] else None
+
+
 def choose_stt(choice, language):
+    """--stt wins; then POD_TLDR_STT; then fun-asr for Chinese and Groq for the rest.
+
+    Local is used only when asked for, never as a guess: it downloads a model and is
+    much slower, so the user turns it on once and every run is then predictable."""
     if choice != "auto":
         return choice
+    pref = stt_preference()
+    if pref:
+        return pref
     return "dashscope" if language and CHINESE.match(language) else "groq"
+
+
+# ---------------------------------------------------------------- local speech-to-text
+
+
+def find_uv():
+    """uv from PATH, or from where its installer puts it (the watcher's PATH is short)."""
+    found = shutil.which("uv")
+    if found:
+        return found
+    home = os.path.expanduser("~")
+    for path in (
+        os.path.join(home, ".local", "bin", "uv"),
+        os.path.join(home, ".cargo", "bin", "uv"),
+    ):
+        if os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def missing_engine(detail=""):
+    return Failed(
+        "local speech-to-text needs the faster-whisper package, which is not installed"
+        + (f" ({detail})" if detail else "")
+        + ". Install uv (https://docs.astral.sh/uv/getting-started/installation/) and run "
+        f"again: the script then installs {LOCAL_PIN} by itself. Or install it into this "
+        f"Python: python3 -m pip install --user {LOCAL_DEPS}",
+        EXIT_NO_KEY,
+    )
+
+
+def _engine_matches(fw):
+    """False when this Python has another faster-whisper, or a PyAV it cannot open audio with."""
+    version = getattr(fw, "__version__", None)
+    if version not in (None, LOCAL_VERSION):
+        return False
+    av = sys.modules.get("av")
+    try:
+        return int(str(getattr(av, "__version__", "0")).split(".")[0]) < 19
+    except ValueError:
+        return True
+
+
+def load_engine(argv, deadline=None):
+    """The faster_whisper module. If it is missing (or not the pinned version), rerun
+    under `uv run --script` (exits), or fail."""
+    try:
+        import faster_whisper
+    except ImportError as e:
+        if os.environ.get(UV_RERUN_ENV):
+            raise missing_engine(
+                f"uv installed it, but it does not load: {e}"
+            ) from None
+        faster_whisper, why = None, "the first time it installs it, about 150 MB"
+    else:
+        if _engine_matches(faster_whisper) or os.environ.get(UV_RERUN_ENV):
+            return faster_whisper
+        why = "this Python has another version of it or of PyAV"
+    uv = find_uv()
+    if not uv:
+        if faster_whisper is not None:
+            print(
+                f"note: this Python's faster-whisper or PyAV is not the tested version "
+                f"({LOCAL_DEPS}); trying it anyway.",
+                file=sys.stderr,
+            )
+            return faster_whisper
+        raise missing_engine()
+    print(f"Running with uv to load {LOCAL_PIN} ({why})…", file=sys.stderr)
+    sys.stderr.flush()
+    env = dict(os.environ, **{UV_RERUN_ENV: "1"})
+    if deadline is not None:
+        env[DEADLINE_ENV] = f"{time.time() + deadline - time.monotonic():.3f}"
+    code = subprocess.call(
+        [uv, "run", "--quiet", "--script", os.path.abspath(__file__), *argv], env=env
+    )
+    if code not in (0, EXIT_FAILED, EXIT_NO_KEY, EXIT_AGAIN):
+        # Not one of this script's own answers, so uv itself failed (its message is above).
+        raise missing_engine(f"uv could not install it, exit code {code}")
+    sys.exit(code)
+
+
+def _cuda_ready():
+    """True if CTranslate2 sees a GPU and the CUDA 12 libraries it needs can be loaded."""
+    try:
+        import ctranslate2
+
+        if ctranslate2.get_cuda_device_count() < 1:
+            return False
+    except Exception:  # noqa: BLE001 - any trouble means no GPU
+        return False
+    import ctypes
+
+    names = (
+        ("cublas64_12.dll", "cudnn64_9.dll")
+        if os.name == "nt"
+        else ("libcublas.so.12", "libcudnn.so.9")
+    )
+    try:
+        for name in names:
+            ctypes.CDLL(name)
+    except OSError:
+        print(
+            "note: a GPU is present but its CUDA 12 / cuDNN 9 libraries are not, so "
+            "speech-to-text runs on the CPU.",
+            file=sys.stderr,
+        )
+        return False
+    return True
+
+
+def local_device():
+    forced = (api_key("POD_TLDR_LOCAL_DEVICE") or "").strip().lower()
+    if forced in ("cpu", "cuda"):
+        return forced
+    if os.path.exists(gpu_failed_marker()):
+        return "cpu"  # the GPU failed in the last 3 days: do not try it every run
+    return "cuda" if _cuda_ready() else "cpu"
+
+
+def gpu_failed_marker():
+    return os.path.join(stt_cache_dir(), "gpu-failed")
+
+
+def ready_file():
+    """Which model was last loaded here, so --check can tell whether one is downloaded."""
+    return os.path.join(os.path.expanduser("~"), ".cache", "pod-tldr", "local-stt.json")
+
+
+def _remember_model(name, device, path):
+    try:
+        os.makedirs(os.path.dirname(ready_file()), exist_ok=True)
+        with open(ready_file(), "w", encoding="utf-8") as fh:
+            json.dump({"model": name, "device": device, "path": path}, fh)
+    except OSError:
+        pass
+
+
+def local_model_ready():
+    """True when a model for local speech-to-text has been downloaded and loaded here."""
+    try:
+        with open(ready_file(), encoding="utf-8") as fh:
+            rec = json.load(fh)
+        path, name = str(rec["path"]), str(rec["model"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    wanted = (api_key("POD_TLDR_LOCAL_MODEL") or "").strip()
+    if wanted and wanted != name:
+        return False
+    return os.path.isfile(os.path.join(path, "model.bin"))
+
+
+def _model_dir(path):
+    """path if it is a complete model folder (a cut-off download has no model.bin yet)."""
+    return path if path and os.path.isfile(os.path.join(path, "model.bin")) else None
+
+
+def local_model_name(device):
+    return (api_key("POD_TLDR_LOCAL_MODEL") or "").strip() or (
+        "large-v3-turbo" if device == "cuda" else "small"
+    )
+
+
+def stt_cache_dir():
+    d = os.path.join(os.path.expanduser("~"), ".cache", "pod-tldr", "stt")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    # Leftovers of episodes that were never finished.
+    cutoff = time.time() - 3 * 86400
+    for name in os.listdir(d):
+        path = os.path.join(d, name)
+        try:
+            if os.path.getmtime(path) < cutoff:
+                os.remove(path)
+        except OSError:
+            pass
+    return d
+
+
+def fetch_model(fw, name, deadline, allow_download=True):
+    """The model's local folder, downloading it first if needed. Stops at the deadline, not hangs."""
+    if os.sep in name or (os.altsep and os.altsep in name):
+        return name  # a folder the user gave (POD_TLDR_LOCAL_MODEL=/path/to/model)
+    try:
+        found = _model_dir(fw.download_model(name, local_files_only=True))
+    except Exception:  # noqa: BLE001 - not in the cache yet
+        found = None
+    if found:
+        return found
+    size = MODEL_GB.get(name)
+    if not allow_download:
+        raise Failed(
+            f"the {name} speech model for local speech-to-text is not downloaded yet"
+            + (f" (about {size} GB)" if size else "")
+            + ". Run /library-setup, or `python3 fetch_transcript.py --prepare-local`, "
+            "to download it, then try again",
+            EXIT_NO_KEY,
+        )
+    print(
+        f"Downloading the {name} speech model"
+        + (f" (about {size} GB)" if size else "")
+        + " into the Hugging Face cache. This happens once…",
+        file=sys.stderr,
+    )
+    # In a child process that is killed at the deadline: huggingface_hub downloads on
+    # worker threads that Python waits for at exit, so a thread here would not stop.
+    proc = subprocess.Popen(
+        _download_cmd(name),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=dict(os.environ, HF_HUB_DISABLE_PROGRESS_BARS="1"),
+        cwd=stt_cache_dir(),
+    )
+    try:
+        out, err = proc.communicate(
+            timeout=None if deadline is None else max(0.0, deadline - time.monotonic())
+        )
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        raise Failed(
+            f"the {name} speech model is still downloading; run the same command again "
+            "to carry on (what has been downloaded is kept)",
+            EXIT_AGAIN,
+        ) from None
+    if proc.returncode != 0:
+        lines = err.decode("utf-8", "replace").strip().splitlines()
+        reason = lines[-1] if lines else f"exit code {proc.returncode}"
+        raise Failed(f"the {name} speech model could not be downloaded: {reason[:200]}")
+    lines = out.decode("utf-8", "replace").strip().splitlines()
+    if not lines:
+        raise Failed(f"the {name} speech model could not be downloaded")
+    return lines[-1]
+
+
+_DOWNLOAD_CHILD = (
+    "import sys\n"
+    "from faster_whisper import download_model\n"
+    "print(download_model(sys.argv[1]))\n"
+)
+
+
+def _download_cmd(name):
+    return [sys.executable, "-c", _DOWNLOAD_CHILD, name]
+
+
+def _read_progress(path):
+    """(language or None, [(start, end, text)]) saved by earlier runs, and whether the episode is done.
+
+    A line cut off when a run was stopped is removed, with anything after it, so the
+    next round's lines are appended to a clean file."""
+    lang, segs, done = None, [], False
+    try:
+        with open(path, "rb+") as fh:
+            good = 0
+            for line in fh:
+                try:
+                    if not line.endswith(b"\n"):
+                        raise ValueError("cut off")
+                    rec = json.loads(line.decode("utf-8"))
+                    if not isinstance(rec, dict):
+                        raise ValueError("not a record")
+                    seg = (
+                        (float(rec["s"]), float(rec["e"]), str(rec["t"]))
+                        if "s" in rec
+                        else None
+                    )
+                except (ValueError, KeyError, TypeError):
+                    fh.truncate(good)
+                    break
+                good += len(line)
+                if "lang" in rec:
+                    lang = rec["lang"] or lang
+                if rec.get("done"):
+                    done = True
+                if seg:
+                    segs.append(seg)
+    except OSError:
+        pass
+    return lang, segs, done
+
+
+def whisper_language(fw, language):
+    """The Whisper code for a feed or --lang language, or None to let Whisper detect it."""
+    if not language or not re.fullmatch(r"[A-Za-z]{2,3}(-.*)?", language):
+        return None
+    code = language.split("-")[0].lower()
+    code = WHISPER_ALIASES.get(code, code)
+    try:
+        from faster_whisper.tokenizer import _LANGUAGE_CODES
+    except ImportError:  # another faster-whisper layout: trust the code
+        return code
+    return code if code in _LANGUAGE_CODES else None
+
+
+def _save(fh, rec):
+    fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    fh.flush()
+
+
+def transcribe_local(
+    audio_url, language, deadline, argv, device=None, allow_download=True
+):
+    """Whisper on this computer, in rounds that each end by the deadline.
+
+    Returns ([(start, text)], language, description), like the cloud paths. The audio
+    and the segments found so far are kept under ~/.cache/pod-tldr/stt/ between rounds,
+    so a run that stops at the deadline (exit code 5) loses nothing. Any other failure
+    removes them, so a retry starts clean. A finished transcript is kept (the audio is
+    not), so running the episode again within 3 days, for example after a queue run was
+    stopped before it saved the summary, takes it from there instead of transcribing again.
+
+    One process at a time works on an episode: a second one (say /summarize while the
+    queue watcher is on the same link) stops at once instead of writing the same files.
+    The engine is loaded first: when that reruns this script under uv, the lock is taken
+    by the process that transcribes, not by the one waiting for it."""
+    fw = load_engine(argv, deadline)
+    with _episode_lock(audio_url):
+        return _transcribe_locked(
+            fw, audio_url, language, deadline, device, allow_download
+        )
+
+
+def _transcribe_locked(fw, audio_url, language, deadline, device, allow_download):
+    device = device or local_device()
+    model_name = local_model_name(device)
+    whisper_lang = whisper_language(fw, language)
+    work = stt_cache_dir()
+    key = hashlib.sha256(audio_url.encode()).hexdigest()[:16]
+    ext = os.path.splitext(urllib.parse.urlsplit(audio_url).path)[1][:6] or ".mp3"
+    audio_path = os.path.join(work, key + ext)
+    # The segments depend on the model too: another model starts again.
+    model_key = hashlib.sha256(model_name.encode()).hexdigest()[:8]
+    progress = os.path.join(work, f"{key}-{model_key}.jsonl")
+
+    def clean_up(*paths):
+        for p in paths or (audio_path, audio_path + ".part", progress):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+    lang, segs, done = _read_progress(progress)
+    try:
+        if not done:
+            if not os.path.exists(audio_path):
+                _download_audio(audio_url, audio_path, deadline)
+            path = fetch_model(fw, model_name, deadline, allow_download)
+            lang, segs = _whisper(
+                fw,
+                path,
+                model_name,
+                device,
+                audio_path,
+                lang or whisper_lang,
+                segs,
+                progress,
+                deadline,
+            )
+    except Failed as e:
+        if e.code == EXIT_AGAIN:
+            raise
+        if str(e) == TOO_LONG:
+            # Out of time before this round got going (a slow download or model load):
+            # keep what is saved and let the next round carry on.
+            raise Failed(
+                "this round ran out of time before it could transcribe more; run the same "
+                "command again to carry on",
+                EXIT_AGAIN,
+            ) from None
+        clean_up()
+        raise
+    except Exception as e:  # noqa: BLE001 - the engine's own errors
+        if device == "cuda":
+            # The GPU looked usable but is not (missing libraries, too little memory).
+            print(
+                f"note: the GPU failed ({type(e).__name__}: {str(e)[:120]}); "
+                "set POD_TLDR_LOCAL_DEVICE=cpu to skip it. Trying again on the CPU…",
+                file=sys.stderr,
+            )
+            try:
+                os.remove(progress)
+            except OSError:
+                pass
+            _mark_gpu_failed()
+            return _transcribe_locked(
+                fw, audio_url, language, deadline, "cpu", allow_download
+            )
+        clean_up()
+        raise Failed(
+            f"local speech-to-text failed: {type(e).__name__}: {str(e)[:200]}"
+        ) from None
+    clean_up(audio_path)
+    return (
+        [(start, text) for start, _, text in segs],
+        whisper_lang or lang,
+        f"faster-whisper {model_name} (local, {'CUDA' if device == 'cuda' else 'CPU'})",
+    )
+
+
+class _episode_lock:
+    """An exclusive lock on one episode's files, released when the process ends, even
+    if it is killed. Failed (exit 1) if another process holds it."""
+
+    def __init__(self, audio_url):
+        key = hashlib.sha256(audio_url.encode()).hexdigest()[:16]
+        self.path = os.path.join(stt_cache_dir(), key + ".lock")
+        self.fh = None
+
+    def __enter__(self):
+        self.fh = open(self.path, "a+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(self.fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self.fh.close()
+            raise Failed(
+                "another run on this computer is transcribing this episode right now; "
+                "try again in a few minutes"
+            ) from None
+        return self
+
+    def __exit__(self, *exc):
+        self.fh.close()  # closing the file releases the lock
+
+
+def _load_model(fw, path, model_name, device):
+    print(f"Loading {model_name} on the {device.upper()}…", file=sys.stderr)
+    model = fw.WhisperModel(
+        path,
+        device=device,
+        compute_type="float16" if device == "cuda" else "int8",
+        cpu_threads=min(8, max(1, (os.cpu_count() or 4) // 2)),
+    )
+    _remember_model(model_name, device, path)
+    return model
+
+
+def _mark_gpu_failed():
+    try:
+        with open(gpu_failed_marker(), "w"):
+            pass
+    except OSError:
+        pass
+
+
+def prepare_local():
+    """Install faster-whisper and download the model now, so queue runs find them ready."""
+    deadline = local_deadline(time.monotonic(), PREPARE_BUDGET)
+    fw = load_engine(["--prepare-local"], deadline)
+    device = local_device()
+    for attempt in [device] + (["cpu"] if device == "cuda" else []):
+        model_name = local_model_name(attempt)
+        path = fetch_model(fw, model_name, deadline)
+        try:
+            _load_model(fw, path, model_name, attempt)
+        except Exception as e:  # noqa: BLE001 - the engine's own errors
+            if attempt == "cuda":
+                print(
+                    f"note: the GPU failed ({type(e).__name__}: {str(e)[:120]}), so "
+                    "speech-to-text will run on the CPU.",
+                    file=sys.stderr,
+                )
+                _mark_gpu_failed()
+                continue
+            raise Failed(
+                f"the {model_name} speech model does not load: "
+                f"{type(e).__name__}: {str(e)[:200]}"
+            ) from None
+        print(
+            f"Local speech-to-text is ready: {model_name} on the "
+            f"{'GPU (CUDA)' if attempt == 'cuda' else 'CPU'}.\nModel: {path}"
+        )
+        return
+
+
+class _AudioPart:
+    """The audio's .part file. A 206 answer to a Range request is added to what is
+    there; any other answer starts the file again."""
+
+    def __init__(self, path, have):
+        self.path, self.have, self.fh = path, have, None
+
+    def start(self, status, headers):
+        if status == 206 and self.have:
+            got = re.match(r"bytes (\d+)-", headers.get("Content-Range") or "")
+            if not got or int(got.group(1)) != self.have:
+                raise Failed("the audio host answered the resumed download wrongly")
+            self.fh = open(self.path, "ab")
+        else:
+            self.have = 0
+            self.fh = open(self.path, "wb")
+
+    def write(self, chunk):
+        if self.fh is None:  # an answer without start(): a fresh download
+            self.start(200, {})
+        self.fh.write(chunk)
+
+    def close(self):
+        if self.fh is not None:
+            self.fh.close()
+
+
+def _download_audio(audio_url, audio_path, deadline):
+    """Download the audio. A download cut off by the deadline keeps its .part file,
+    and the next round asks for the rest, so a slow link gets there in rounds."""
+    part = audio_path + ".part"
+    have = os.path.getsize(part) if os.path.exists(part) else 0
+    if have:
+        print(
+            f"Carrying on with the audio download from {have / 1048576:.0f} MB…",
+            file=sys.stderr,
+        )
+    else:
+        print("Downloading the audio…", file=sys.stderr)
+    out = _AudioPart(part, have)
+    keep = False
+    try:
+        try:
+            status, _, _ = http_request(
+                audio_url,
+                headers={"Range": f"bytes={have}-"} if have else None,
+                timeout=120,
+                max_bytes=AUDIO_MAX - have,
+                to_file=out,
+                deadline=deadline,
+            )
+        finally:
+            out.close()
+        if status == 416 and have:
+            # The host will not resume this one: start again from the beginning.
+            os.remove(part)
+            return _download_audio(audio_url, audio_path, deadline)
+        if status not in (200, 206):
+            raise Failed(f"the audio file answered HTTP {status}")
+        os.replace(part, audio_path)
+    except Failed as e:
+        keep = str(e) == TOO_LONG
+        raise
+    finally:
+        if not keep and os.path.exists(part):
+            os.remove(part)
+
+
+def _whisper(fw, path, model_name, device, audio_path, lang, segs, progress, deadline):
+    """Transcribe audio_path from the end of segs on, saving each segment to progress as it comes."""
+    model = _load_model(fw, path, model_name, device)
+    remaining(deadline)
+    audio = fw.decode_audio(audio_path, sampling_rate=16000)
+    total = len(audio) / 16000
+    offset = segs[-1][1] if segs else 0.0
+    if segs:
+        print(f"Carrying on from {ts(offset)} of {ts(total)}…", file=sys.stderr)
+    found, info = model.transcribe(
+        audio[int(offset * 16000) :],
+        language=lang,
+        beam_size=5,
+        vad_filter=True,
+        condition_on_previous_text=False,
+        # Whisper may write Chinese in either script; this steers it to simplified.
+        initial_prompt="以下是普通话的句子。"
+        if (lang or "").startswith("zh")
+        else None,
+    )
+    lang = lang or getattr(info, "language", None)
+    started, last_note = time.monotonic(), time.monotonic()
+    with open(progress, "a", encoding="utf-8") as fh:
+        if not segs:
+            _save(fh, {"lang": lang})
+        for seg in found:
+            text = str(seg.text or "").strip()
+            if text:
+                rec = (offset + float(seg.start), offset + float(seg.end), text)
+                segs.append(rec)
+                _save(fh, {"s": rec[0], "e": rec[1], "t": rec[2]})
+            now = time.monotonic()
+            if now - last_note >= 60:
+                done_s = offset + float(seg.end)
+                pace = (done_s - offset) / max(1.0, now - started)
+                print(
+                    f"Transcribed {ts(done_s)} of {ts(total)} ({pace:.1f}x real time)…",
+                    file=sys.stderr,
+                )
+                last_note = now
+            # Close to the end, finish instead: stopping there would only leave the
+            # next round to find that nothing is left.
+            if now >= deadline and offset + float(seg.end) < total - NEAR_END:
+                raise Failed(
+                    f"transcribed {ts(offset + float(seg.end))} of {ts(total)} so far on this "
+                    "computer. Run the same command again to carry on from there",
+                    EXIT_AGAIN,
+                )
+        _save(fh, {"done": True})
+    return lang, segs
 
 
 # ---------------------------------------------------------------- output
@@ -912,9 +1597,21 @@ def https_link(url):
     return url if url and url.startswith("https://") else None
 
 
+def local_deadline(started, budget=None):
+    """This round's deadline: the budget from the start, or the parent's under the uv rerun."""
+    passed = os.environ.get(DEADLINE_ENV) if os.environ.get(UV_RERUN_ENV) else None
+    if passed:
+        try:
+            return time.monotonic() + float(passed) - time.time()
+        except ValueError:
+            pass
+    return started + (LOCAL_BUDGET if budget is None else budget)
+
+
 def run(a):
     # Counted from the start, so reading the feed and its transcript use up the same budget.
-    deadline = time.monotonic() + STT_DEADLINE
+    started = time.monotonic()
+    deadline = started + STT_DEADLINE
     target = a.episode.strip()
     if "://" not in target:
         target = "https://" + target
@@ -977,7 +1674,20 @@ def run(a):
     else:
         provider = choose_stt(a.stt, language)
         try:
-            if provider == "dashscope":
+            if provider == "local":
+                argv = [a.episode, "--stt", "local", "--max-chars", str(a.max_chars)]
+                if a.lang:
+                    argv += ["--lang", a.lang]
+                if a.no_model_download:
+                    argv += ["--no-model-download"]
+                segs, lang, detail = transcribe_local(
+                    audio,
+                    language,
+                    local_deadline(started),
+                    argv,
+                    allow_download=not a.no_model_download,
+                )
+            elif provider == "dashscope":
                 segs, lang, detail = transcribe_dashscope(audio, deadline)
             else:
                 segs, lang, detail = transcribe_groq(audio, language, deadline)
@@ -1012,21 +1722,38 @@ def main(argv=None):
     )
     ap.add_argument(
         "episode",
+        nargs="?",
         help="<feed URL>#guid=<guid>, an audio file link, or a feed URL to list",
+    )
+    ap.add_argument(
+        "--prepare-local",
+        action="store_true",
+        help="install faster-whisper and download the local speech model now",
+    )
+    ap.add_argument(
+        "--no-model-download",
+        action="store_true",
+        help="local speech-to-text: fail (exit 4) instead of downloading the model",
     )
     ap.add_argument(
         "--lang",
         default=None,
         help="the episode's language, e.g. en or zh (default: the feed's)",
     )
-    ap.add_argument("--stt", choices=("auto", "groq", "dashscope"), default="auto")
+    ap.add_argument("--stt", choices=STT_CHOICES, default="auto")
     ap.add_argument("--max-chars", type=int, default=25000)
     a = ap.parse_args(argv)
+    if not a.episode and not a.prepare_local:
+        ap.error("give an episode, feed or audio link, or --prepare-local")
     try:
-        run(a)
+        if a.prepare_local:
+            prepare_local()
+        else:
+            run(a)
     except Failed as e:
         if str(e):
-            print(f"error: {e}", file=sys.stderr)
+            label = "not finished" if e.code == EXIT_AGAIN else "error"
+            print(f"{label}: {e}", file=sys.stderr)
         sys.exit(e.code)
 
 
