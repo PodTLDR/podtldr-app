@@ -23,9 +23,9 @@ creator's id. It never downloads audio: for an audio link it only asks for the
 headers.
 
 The cover is the episode's ``<itunes:image href>``, else the show's: the
-channel's ``<itunes:image href>``, then its ``<image><url>``. It is passed on as
-the feed gives it; the server keeps only an https address
-(``models.thumbnail_url``) and an ``http:`` one is not upgraded.
+channel's ``<itunes:image href>``, then its ``<image><url>``: the first of these
+that ``models.thumbnail_url`` accepts (https only), so an ``http:`` image is
+skipped for the next one, never upgraded. It is passed on as the feed gives it.
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ from urllib.parse import SplitResult, quote, unquote, urlsplit, urlunsplit
 
 import httpx
 
+from ..models import thumbnail_url
 from .base import ItemMetadata, ItemNotFound, LinkMatch, ResolveError
 from .netguard import BlockedURL, FetchFailed, Resolver, safe_fetch, system_resolve
 from .youtube import clean_text
@@ -105,12 +106,17 @@ class Feed:
 
     @property
     def image(self) -> str | None:
-        """The show's cover: <itunes:image href>, then <image><url>."""
-        return self.itunes_image or self.rss_image
+        """The show's cover: the first usable (https) of <itunes:image href>, then <image><url>."""
+        return _first_cover(self.itunes_image, self.rss_image)
 
     def cover(self, ep: Episode) -> str | None:
-        """The episode's own cover, else the show's."""
-        return ep.image or self.image
+        """The episode's own cover, else the show's: the first usable (https) one."""
+        return _first_cover(ep.image, self.itunes_image, self.rss_image)
+
+
+def _first_cover(*candidates: str | None) -> str | None:
+    # An http: (or otherwise unusable) image is skipped, not upgraded.
+    return next((c for c in candidates if thumbnail_url(c)), None)
 
 
 # ---------------------------------------------------------------- links
@@ -211,7 +217,7 @@ def _http_url(value: object) -> str | None:
 
 
 def _image_ref(value: object) -> str | None:
-    """An image address as the feed gives it (blank means none). Checked later, by models.thumbnail_url."""
+    """An image address as the feed gives it (blank means none). Checked by Feed.cover and again by the server."""
     return (value.strip() or None) if isinstance(value, str) else None
 
 
@@ -451,7 +457,7 @@ class PodcastFeedProvider:
             published_at=ep.published_at,
             source_category=feed.category,
             canonical_url=canonical,
-            # As the feed gives it: the server keeps only an https address.
+            # The first https cover, as the feed gives it; the server checks it again.
             thumbnail_url=feed.cover(ep),
         )
 

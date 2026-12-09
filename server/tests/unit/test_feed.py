@@ -268,15 +268,40 @@ def test_cover_image(channel, item, cover):
     assert thumbnail_url(meta.thumbnail_url) == cover
 
 
-def test_http_cover_image_is_dropped():
-    """Passed on as the feed gives it; the server's check stores no http: image (not upgraded)."""
-    feed = parse_feed(
-        _cover_feed(SHOW_RSS, '<itunes:image href="http://img.example.com/ep.jpg"/>'),
-        FEED,
-    )
+HTTP_ITUNES = '<itunes:image href="http://img.example.com/plain.jpg"/>'
+
+
+@pytest.mark.parametrize(
+    "channel, item, cover",
+    [
+        # an http: episode image gives way to the show's https one
+        (SHOW_ITUNES, HTTP_ITUNES, "https://img.example.com/show.jpg"),
+        # an http: show <itunes:image> gives way to its https <image><url>
+        (HTTP_ITUNES + SHOW_RSS, "", "https://img.example.com/rss.png"),
+        (HTTP_ITUNES + SHOW_RSS, HTTP_ITUNES, "https://img.example.com/rss.png"),
+        # only http: images: none, and none is upgraded
+        (HTTP_ITUNES, HTTP_ITUNES, None),
+        ("<image><url>http://img.example.com/rss.png</url></image>", "", None),
+    ],
+)
+def test_http_cover_image_is_skipped_not_upgraded(channel, item, cover):
+    feed = parse_feed(_cover_feed(channel, item), FEED)
     meta = PodcastFeedProvider().metadata(feed, feed.episodes[0])
-    assert meta.thumbnail_url == "http://img.example.com/ep.jpg"
-    assert thumbnail_url(meta.thumbnail_url) is None
+    assert meta.thumbnail_url == cover
+
+
+def test_show_without_cover_episodes_with_and_without():
+    data = (
+        b'<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>'
+        b"<title>Show</title>"
+        b"<item><guid>a</guid>" + EP_ITUNES.encode() + b"</item>"
+        b"<item><guid>b</guid></item></channel></rss>"
+    )
+    feed = parse_feed(data, FEED)
+    assert feed.image is None
+    a, b = feed.episodes
+    assert feed.cover(a) == "https://img.example.com/ep.jpg"
+    assert feed.cover(b) is None
 
 
 # ------------------------------------------------------------------ resolving
