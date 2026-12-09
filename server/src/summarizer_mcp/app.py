@@ -649,6 +649,7 @@ def create_server(
             author=parsed.author,
             language=parsed.language,
             show_url=_https(parsed.link),
+            thumbnail_url=thumbnail_url(parsed.image),
             total=len(episodes),
             episodes=[
                 FeedEpisodeOut(
@@ -659,6 +660,7 @@ def create_server(
                     duration_seconds=e.duration_seconds,
                     audio_url=e.audio_url,
                     has_transcript=bool(e.transcripts),
+                    thumbnail_url=thumbnail_url(parsed.cover(e)),
                 )
                 for e in episodes[:limit]
             ],
