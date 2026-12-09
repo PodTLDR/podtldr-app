@@ -32,7 +32,7 @@ takes a few seconds longer.
 `uv`, `youtube-transcript-api` or `yt-dlp`. Try this install, then retry:
 
 ```bash
-python3 -m pip install --user youtube-transcript-api
+python3 -m pip install --user youtube-transcript-api==1.2.6
 ```
 
 If pip is missing or the install fails with "externally-managed-environment",
