@@ -7,6 +7,7 @@ import ipaddress
 import httpx
 import pytest
 
+from summarizer_mcp.models import thumbnail_url
 from summarizer_mcp.resolver import ItemNotFound, ResolveError, default_registry
 from summarizer_mcp.resolver.feed import (
     FeedError,
@@ -222,6 +223,87 @@ def test_parse_date():
     assert parse_date("yesterday") is None and parse_date(None) is None
 
 
+def _cover_feed(channel: str, item: str) -> bytes:
+    return (
+        '<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>'
+        f"<title>Show</title>{channel}<item><guid>g</guid>{item}</item></channel></rss>"
+    ).encode()
+
+
+SHOW_ITUNES = '<itunes:image href="https://img.example.com/show.jpg"/>'
+SHOW_RSS = (
+    "<image><url>https://img.example.com/rss.png</url><title>Show</title></image>"
+)
+EP_ITUNES = '<itunes:image href="https://img.example.com/ep.jpg"/>'
+
+
+@pytest.mark.parametrize(
+    "channel, item, cover",
+    [
+        # the episode's own image first
+        (SHOW_ITUNES + SHOW_RSS, EP_ITUNES, "https://img.example.com/ep.jpg"),
+        # else the show's <itunes:image>, then its <image><url>
+        (SHOW_RSS + SHOW_ITUNES, "", "https://img.example.com/show.jpg"),
+        (SHOW_RSS, "", "https://img.example.com/rss.png"),
+        # an episode's plain <image> is not its cover; a blank href is no image
+        (
+            SHOW_RSS,
+            "<image><url>https://img.example.com/x.png</url></image>",
+            "https://img.example.com/rss.png",
+        ),
+        (
+            '<itunes:image href="  "/>' + SHOW_RSS,
+            '<itunes:image href=""/>',
+            "https://img.example.com/rss.png",
+        ),
+        # no image at all
+        ("", "", None),
+        ("<image><title>No url</title></image>", "", None),
+    ],
+)
+def test_cover_image(channel, item, cover):
+    feed = parse_feed(_cover_feed(channel, item), FEED)
+    meta = PodcastFeedProvider().metadata(feed, feed.episodes[0])
+    assert meta.thumbnail_url == cover
+    assert thumbnail_url(meta.thumbnail_url) == cover
+
+
+HTTP_ITUNES = '<itunes:image href="http://img.example.com/plain.jpg"/>'
+
+
+@pytest.mark.parametrize(
+    "channel, item, cover",
+    [
+        # an http: episode image gives way to the show's https one
+        (SHOW_ITUNES, HTTP_ITUNES, "https://img.example.com/show.jpg"),
+        # an http: show <itunes:image> gives way to its https <image><url>
+        (HTTP_ITUNES + SHOW_RSS, "", "https://img.example.com/rss.png"),
+        (HTTP_ITUNES + SHOW_RSS, HTTP_ITUNES, "https://img.example.com/rss.png"),
+        # only http: images: none, and none is upgraded
+        (HTTP_ITUNES, HTTP_ITUNES, None),
+        ("<image><url>http://img.example.com/rss.png</url></image>", "", None),
+    ],
+)
+def test_http_cover_image_is_skipped_not_upgraded(channel, item, cover):
+    feed = parse_feed(_cover_feed(channel, item), FEED)
+    meta = PodcastFeedProvider().metadata(feed, feed.episodes[0])
+    assert meta.thumbnail_url == cover
+
+
+def test_show_without_cover_episodes_with_and_without():
+    data = (
+        b'<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>'
+        b"<title>Show</title>"
+        b"<item><guid>a</guid>" + EP_ITUNES.encode() + b"</item>"
+        b"<item><guid>b</guid></item></channel></rss>"
+    )
+    feed = parse_feed(data, FEED)
+    assert feed.image is None
+    a, b = feed.episodes
+    assert feed.cover(a) == "https://img.example.com/ep.jpg"
+    assert feed.cover(b) is None
+
+
 # ------------------------------------------------------------------ resolving
 
 
@@ -251,6 +333,7 @@ async def test_resolve_episode_from_feed():
     # The feed's enclosure is not trusted as an alias (it may name another show's file).
     assert meta.aliases == ()
     assert meta.canonical_url == "https://cdn.example.com/ep2.mp3?src=rss"
+    assert meta.thumbnail_url is None  # this feed has no image
 
 
 async def test_resolve_http_audio_falls_back_to_an_https_link():

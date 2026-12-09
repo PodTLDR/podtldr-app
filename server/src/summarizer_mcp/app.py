@@ -313,12 +313,40 @@ def client_key(request: Request, trust_any_proxy: bool) -> str:
     return request.client.host if request.client else "?"
 
 
+SUPPORT_EMAIL = "info@podtldr.app"
+_JWT_CODES = ("PGRST301", "PGRST302", "PGRST303")
+
+
 def _store_failure(e: StoreError) -> ToolError:
-    if e.status in (401, 403) and e.code in ("PGRST301", "PGRST302", "PGRST303"):
-        return ToolError("Your sign-in has expired. Sign in again and retry.")
-    if e.status == 503:
-        return ToolError("The data store did not answer. Try again in a moment.")
-    return ToolError("The data store refused this request.")
+    """A tool error that says what went wrong and what the user can do next."""
+    if e.server_key_refused:
+        # The server's own keys were refused: a deploy problem, not the user's sign-in.
+        return ToolError(
+            "Pod TLDR's server could not sign in to its data store. Reconnecting will "
+            f"not fix this. Try again later, and email {SUPPORT_EMAIL} with the time "
+            "it happened."
+        )
+    if e.status == 401 or (e.status == 403 and e.code in _JWT_CODES):
+        return ToolError(
+            "Your Pod TLDR sign-in has expired. Reconnect Pod TLDR (in Claude Code, "
+            "run /mcp and pick Pod TLDR; in claude.ai, open Settings, then "
+            "Connectors; in another app, sign in to Pod TLDR again in its MCP "
+            "server or connector settings), then retry."
+        )
+    if e.status == 429:
+        return ToolError(
+            "Pod TLDR is getting too many requests. Wait a minute, then retry."
+        )
+    if e.status >= 500:
+        return ToolError(
+            "Pod TLDR's data store did not answer. Try again in a minute. If it "
+            f"keeps failing, email {SUPPORT_EMAIL}."
+        )
+    return ToolError(
+        f"Pod TLDR could not complete this request (error {e.status} "
+        f"{e.code or 'unknown'}). Retry once; if it fails again, email "
+        f"{SUPPORT_EMAIL} with this error and the time it happened."
+    )
 
 
 def create_server(
@@ -662,6 +690,7 @@ def create_server(
             author=parsed.author,
             language=parsed.language,
             show_url=_https(parsed.link),
+            thumbnail_url=thumbnail_url(parsed.image),
             total=len(episodes),
             episodes=[
                 FeedEpisodeOut(
@@ -672,6 +701,7 @@ def create_server(
                     duration_seconds=e.duration_seconds,
                     audio_url=e.audio_url,
                     has_transcript=bool(e.transcripts),
+                    thumbnail_url=thumbnail_url(parsed.cover(e)),
                 )
                 for e in episodes[:limit]
             ],
@@ -714,12 +744,23 @@ def create_server(
                 "run may take it. Finish with save_summary or fail_job inside this time.",
             ),
         ] = 900,
+        podcast_lease_seconds: Annotated[
+            int | None,
+            Field(
+                ge=30,
+                le=3600,
+                description="If the entry is a podcast episode, hold it this long "
+                "instead of lease_seconds (for runs that transcribe audio slowly).",
+            ),
+        ] = None,
     ) -> ClaimResult:
         """Take your oldest waiting entry and mark it processing. Two runs never get the same entry. Returns
         entry: null when nothing is waiting. If a run dies, its entry becomes claimable again when the lease
         runs out."""
         try:
-            row = await store().claim_next(_token(), lease_seconds)
+            row = await store().claim_next(
+                _token(), lease_seconds, podcast_lease_seconds
+            )
         except StoreError as e:
             raise _store_failure(e) from e
         return ClaimResult(entry=_entry_out(row) if row else None)

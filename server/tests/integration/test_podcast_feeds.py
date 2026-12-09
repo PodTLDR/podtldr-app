@@ -23,11 +23,14 @@ async def test_list_feed_episodes_gives_links_newest_first(alice, tag):
     assert r["feed_url"] == feed_url(tag)
     assert (r["title"], r["language"], r["total"]) == (f"Show {tag}", "en", 2)
     assert r["show_url"] == f"https://show.podcast.example/{tag}"
+    assert r["thumbnail_url"] == f"https://img.podcast.example/{tag}.jpg"
     newest, older = r["episodes"]
     assert newest["link"] == f"{feed_url(tag)}#guid={tag}-2"
     assert newest["has_transcript"] is True and older["has_transcript"] is False
     assert older["duration_seconds"] == 2700
     assert older["audio_url"] == f"https://cdn.podcast.example/{tag}-1.mp3"
+    assert newest["thumbnail_url"] == f"https://img.podcast.example/{tag}-2.jpg"
+    assert older["thumbnail_url"] == f"https://img.podcast.example/{tag}.jpg"
     one = await alice.call("list_feed_episodes", feed=feed_url(tag), limit=1)
     assert len(one["episodes"]) == 1 and one["total"] == 2
 
@@ -71,6 +74,8 @@ async def test_episode_is_queued_claimed_and_saved(new_user, tag):
     assert item["duration_seconds"] == 2700 and item["language"] == "en"
     assert item["published_at"].startswith("2025-12-01T10:00:00")
     assert item["source_category"] == "Technology"
+    # No cover of its own: the show's.
+    assert item["thumbnail_url"] == f"https://img.podcast.example/{tag}.jpg"
 
     # The audio file link is its own item: a feed's enclosure is not trusted as an alias.
     again = await user.call("enqueue", link=f"https://cdn.podcast.example/{tag}-1.mp3")
@@ -115,6 +120,31 @@ async def test_a_feed_pick_does_not_claim_its_audio_link(new_user, tag):
     audio = await other.call("enqueue", link=f"https://cdn.podcast.example/{tag}-1.mp3")
     assert audio["entry"]["item"]["item_id"] != picked["entry"]["item"]["item_id"]
     assert audio["entry"]["item"]["title"] != f"Episode one of {tag}"
+
+
+async def test_a_podcast_can_be_held_longer_than_a_video(new_user, tag, vid):
+    """podcast_lease_seconds applies to podcast episodes only; other items keep lease_seconds."""
+    from datetime import datetime
+
+    def held(entry):
+        start = datetime.fromisoformat(entry["claimed_at"])
+        return (
+            datetime.fromisoformat(entry["lease_expires_at"]) - start
+        ).total_seconds()
+
+    user = await new_user("leases")
+    await user.call("enqueue", link=vid(1))
+    await user.call("enqueue", link=f"{feed_url(tag)}#guid={tag}-1")
+    video = (await user.call("claim_next", podcast_lease_seconds=3600))["entry"]
+    episode = (await user.call("claim_next", podcast_lease_seconds=3600))["entry"]
+    assert video["item"]["platform"] == "youtube" and round(held(video)) == 900
+    assert episode["item"]["platform"] == "podcast" and round(held(episode)) == 3600
+
+    # Without it, a podcast gets the ordinary lease, as before.
+    await user.call("fail_job", item=episode["item"]["item_id"], error="x")
+    await user.call("enqueue", link=f"{feed_url(tag)}#guid={tag}-1")
+    again = (await user.call("claim_next", lease_seconds=120))["entry"]
+    assert again and round(held(again)) == 120
 
 
 async def test_unknown_episode_is_refused(alice, tag):

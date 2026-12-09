@@ -62,7 +62,8 @@ async def test_apple_link_first_then_the_feed_pick(new_user, settings):
     )
     assert item["title"] == f"Episode one of {tag}"  # the feed's own title
     assert item["creator"] == f"Show {tag}" and item["creator_id"] == feed_url(tag)
-    assert item["thumbnail_url"] == f"https://is1-ssl.mzstatic.com/{tag}/600x600bb.jpg"
+    # The feed's own cover, as a feed pick gets; Apple's artwork only when it has none.
+    assert item["thumbnail_url"] == f"https://img.podcast.example/{tag}.jpg"
 
     # The alias is written...
     assert await apple_aliases(settings, f"{show}1") == [item["item_id"]]

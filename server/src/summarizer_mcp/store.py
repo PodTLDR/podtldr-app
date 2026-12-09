@@ -22,10 +22,25 @@ DEVICE_TOKEN_SELECT = "id,name,created_at,last_used_at,revoked_at"
 
 
 class StoreError(Exception):
-    def __init__(self, status: int, code: str | None, message: str):
+    """A refused or failed store call.
+
+    server_key_refused is set when a 401 is about this server's own keys, not the
+    caller's sign-in: a call made with the secret key, or the gateway refusing the
+    API key itself. Signing in again cannot fix that; the deploy's keys need fixing.
+    """
+
+    def __init__(
+        self,
+        status: int,
+        code: str | None,
+        message: str,
+        *,
+        server_key_refused: bool = False,
+    ):
         super().__init__(f"{status} {code}: {message}")
         self.status = status
         self.code = code
+        self.server_key_refused = server_key_refused
 
 
 class Store:
@@ -75,7 +90,13 @@ class Store:
             log.warning(
                 "store %s %s -> %s %s %s", method, path, r.status_code, code, message
             )
-            raise StoreError(r.status_code, code, message)
+            # Supabase's gateway answers a bad apikey with 401 "Invalid API key" and no code.
+            server_key_refused = r.status_code == 401 and (
+                headers.get("apikey") == self._secret or "api key" in message.lower()
+            )
+            raise StoreError(
+                r.status_code, code, message, server_key_refused=server_key_refused
+            )
         if r.status_code == 204 or not r.content:
             return None
         return r.json()
@@ -148,13 +169,18 @@ class Store:
             },
         )
 
-    async def claim_next(self, token: str, lease_seconds: int) -> dict | None:
+    async def claim_next(
+        self, token: str, lease_seconds: int, podcast_lease_seconds: int | None = None
+    ) -> dict | None:
         rows = await self._send(
             "POST",
             "/rpc/claim_next_entry",
             self._user(token),
             params={"select": ENTRY_SELECT},
-            json={"p_lease_seconds": lease_seconds},
+            json={
+                "p_lease_seconds": lease_seconds,
+                "p_podcast_lease_seconds": podcast_lease_seconds,
+            },
         )
         return rows[0] if rows else None
 

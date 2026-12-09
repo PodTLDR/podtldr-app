@@ -32,7 +32,7 @@ takes a few seconds longer.
 `uv`, `youtube-transcript-api` or `yt-dlp`. Try this install, then retry:
 
 ```bash
-python3 -m pip install --user youtube-transcript-api
+python3 -m pip install --user youtube-transcript-api==1.2.6
 ```
 
 If pip is missing or the install fails with "externally-managed-environment",
@@ -64,10 +64,26 @@ Pass either to the same script.
   from the feed's language; `--lang zh` forces it, useful for an audio link
   that has no feed). This takes a minute or more for a long episode; say so
   before running it.
-- **Exit code 4** means no speech-to-text key is set up. Show the script's
+- **Local speech-to-text** (no key): when `POD_TLDR_STT=local` is set in
+  `~/.config/pod-tldr/keys.env`, or the user asks for it (`--stt local`), the
+  script runs Whisper on this computer. It is much slower than the cloud
+  (about 10 minutes for a 1-hour episode on a laptop CPU), and the first run
+  installs faster-whisper with `uv` and downloads a speech model (about
+  0.5 GB); say so before running it. Run podcast commands with the Bash tool's longest
+  timeout (600000 ms).
+- **Exit code 5** means local speech-to-text is not finished: one run stops
+  after 8 minutes and keeps its progress. Run the same command again, as it
+  is; it carries on where it stopped. Repeat up to 5 runs in all, then tell
+  the user it is still going and that running `/summarize` again continues.
+- **Exit code 4** means no speech-to-text is set up. Show the script's
   message: the user puts `GROQ_API_KEY=…` (or `DASHSCOPE_API_KEY=…`) in
   `~/.config/pod-tldr/keys.env` and runs `chmod 600` on it, or exports the
-  variable. Never ask the user to paste a key into the chat.
+  variable; or, with no key, adds `POD_TLDR_STT=local` there. Never ask the
+  user to paste a key into the chat. If the message says faster-whisper is
+  missing, the user installs `uv` (https://docs.astral.sh/uv/). If it says the
+  speech model is not downloaded, say its size and run
+  `python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" --prepare-local`
+  (600000 ms timeout; exit 5 means run it again), then the episode again.
 - The header says `Show`, `Show URL` and `Feed URL` instead of the channel
   lines, and `Transcript source` instead of `Captions`. With
   `Timestamps: none` (an untimed feed transcript) leave every `time` empty.

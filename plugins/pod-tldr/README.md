@@ -2,6 +2,28 @@
 
 Paste a YouTube URL or a podcast episode and get a bottom line, ranked key ideas and timestamped chapters (linked to the moment in the video or the audio), built from the transcript. Summaries and the queue are kept in your Pod TLDR library, which you can browse on your own library page in claude.ai.
 
+## What this plugin runs, sends and fetches
+
+**Runs on your computer**
+
+- **The transcript scripts** (`skills/summarize/scripts/fetch_transcript.py`, and `fetch_audio_transcript.py` for podcasts), when you summarize or run the queue in Claude Code. If `youtube-transcript-api` is missing and `uv` is on your PATH, the script reruns itself with `uv run --script`, which downloads `youtube-transcript-api==1.2.6` from PyPI into uv's cache.
+- **Local speech-to-text**, only if you turn it on (`--stt local` or `POD_TLDR_STT=local`). `fetch_audio_transcript.py` reruns itself with `uv run --script`, which downloads `faster-whisper==1.2.1` and `av==18.1.1` (`av==17.1.0` on Python 3.10, `av==15.1.0` on 3.9) from PyPI into uv's cache, and transcribes the audio on your computer. It keeps its progress in `~/.cache/pod-tldr/stt/`.
+- **The queue watcher** (`watcher/pod_tldr_watch.py`), only if you turn it on in `/library-setup`. It installs a timer that runs every 2 minutes: a systemd user timer (`~/.config/systemd/user/pod-tldr-watch.timer`) on Linux, a LaunchAgent (`~/Library/LaunchAgents/app.podtldr.watch.plist`) on macOS, or a crontab line it prints for you to add. When links are waiting, the timer starts a headless `claude -p "/pod-tldr:run-queue"` run. Its `--allowedTools` lets it use, without asking, only the transcript script, the plugin's files, `~/.cache/pod-tldr/transcripts/` and the four queue tools; anything your own Claude Code settings already allow is allowed there too. It changes no Claude Code settings. Remove it with `/library-setup` or `python3 ~/.local/state/pod-tldr/pod_tldr_watch.py uninstall`.
+- **A fixed schedule instead of the watcher**, only if you choose it in `/library-setup` (for example on Windows). Claude either creates a scheduled task in the Claude desktop app that runs `/run-queue`, or gives you a crontab line to add yourself that runs the same headless `claude -p "/pod-tldr:run-queue"` with the same `--allowedTools`. Each run is a full Claude session even when the queue is empty. Remove it in the desktop app's scheduled tasks, or delete the crontab line.
+
+**Sends**
+
+- **To `mcp.podtldr.app` (Pod TLDR's server):** the plugin's connector (`https://mcp.podtldr.app/mcp`) sends your links, the summaries Claude writes and your settings, after you sign in. If the watcher is on, it also sends `GET https://mcp.podtldr.app/watch/pending` every 2 minutes with this computer's device token (stored in `~/.config/pod-tldr/token`, readable only by you), and gets back only how many links are waiting.
+- **To a speech-to-text service you choose, only for podcasts without a transcript:** the episode's audio goes to Groq or Alibaba Cloud Model Studio with your own API key. Without a key, or with local speech-to-text, nothing is sent.
+
+**Fetches**
+
+- **From YouTube:** the video's transcript (captions), its title and channel (oEmbed), and its watch page for the channel ID and publish date.
+- **For podcasts:** the feed, its transcript file, or the episode's audio, from the podcast's own hosts.
+- **For local speech-to-text only:** a Whisper model from Hugging Face into its cache (about 0.5 GB, or 1.6 GB on an NVIDIA GPU), once. Queue runs never start this download.
+
+See the [privacy policy](https://mcp.podtldr.app/privacy) for what Pod TLDR keeps.
+
 ## Install
 
 ### In claude.ai or the Claude desktop app (recommended)
@@ -32,15 +54,15 @@ A plugin installed this way stays on this computer, and so does its sign-in: you
 Summarizing a video fetches its transcript on your own computer, because YouTube blocks cloud servers. So `/summarize` and `/run-queue` run in Claude Code (in a terminal, or the desktop app's Code tab). Chat on the web or your phone can browse your library and queue links on the library page. Fetching needs one of these:
 
 - [`uv`](https://docs.astral.sh/uv/) on your PATH (recommended). The script then installs `youtube-transcript-api` by itself on its first run.
-- `youtube-transcript-api` importable by `python3`: `python3 -m pip install --user youtube-transcript-api`. Some systems block this install; use uv there.
+- `youtube-transcript-api` importable by `python3`: `python3 -m pip install --user youtube-transcript-api==1.2.6`. Some systems block this install; use uv there.
 - `yt-dlp` on your PATH, as a fallback.
 
 ### Podcasts
 
-Paste a podcast's RSS feed URL on the library page to pick an episode, or give `/summarize` the feed URL, an episode link (`<feed URL>#guid=<guid>`, which the page's picker uses), the episode's audio file link (`.mp3`, `.m4a`, …) or its Apple Podcasts link (`podcasts.apple.com/…/id<show>?i=<episode>`). An Apple link is stored as the same episode of the show's public feed, so it is summarized like any feed episode; an Apple show link opens the feed's episode picker. Episodes whose audio is only inside Apple Podcasts cannot be summarized. The server reads the feed only to name and describe the episode; everything else happens on your computer, in `skills/summarize/scripts/fetch_audio_transcript.py` (standard library only), which `fetch_transcript.py` hands podcast links to.
+Paste a podcast's RSS feed URL on the library page to pick an episode, or give `/summarize` the feed URL, an episode link (`<feed URL>#guid=<guid>`, which the page's picker uses), the episode's audio file link (`.mp3`, `.m4a`, …) or its Apple Podcasts link (`podcasts.apple.com/…/id<show>?i=<episode>`). An Apple link is stored as the same episode of the show's public feed, so it is summarized like any feed episode; an Apple show link opens the feed's episode picker. Episodes whose audio is only inside Apple Podcasts cannot be summarized. The server reads the feed only to name and describe the episode; everything else happens on your computer, in `skills/summarize/scripts/fetch_audio_transcript.py` (standard library only, except for local speech-to-text), which `fetch_transcript.py` hands podcast links to.
 
 1. **The feed's own transcript first.** If the episode has a `<podcast:transcript>` in SRT, WebVTT or JSON, it is used as is: free, with the publisher's timestamps.
-2. **Otherwise speech-to-text, with your own key.** The audio goes to Groq Whisper (`whisper-large-v3-turbo`, about $0.04 per audio hour) for English and most languages, or to Alibaba Cloud Model Studio's `fun-asr` (about $0.11 per hour) when the feed's language is Chinese (`zh…`). Pod TLDR never sees the key and pays for nothing.
+2. **Otherwise speech-to-text, with your own key or on your own computer.** The audio goes to Groq Whisper (`whisper-large-v3-turbo`, about $0.04 per audio hour) for English and most languages, or to Alibaba Cloud Model Studio's `fun-asr` (about $0.11 per hour) when the feed's language is Chinese (`zh…`). Pod TLDR never sees the key and pays for nothing. With `POD_TLDR_STT=local`, Whisper runs on your computer instead: no key and no cost, but slower (see below).
 3. **Otherwise** a plain-text or HTML transcript from the feed, without timestamps, if there is one.
 
 Set up a key once, in a file only you can read. The queue watcher's runs see only this file, not your shell's variables:
@@ -54,9 +76,26 @@ chmod 600 ~/.config/pod-tldr/keys.env
 
 Or export `GROQ_API_KEY` / `DASHSCOPE_API_KEY` in the shell that runs Claude Code. `POD_TLDR_KEYS_FILE` points at another file. Outside mainland China, set `DASHSCOPE_BASE_URL=https://dashscope-intl.aliyuncs.com/api/v1` if your key is for the international region. Without a key, an episode with no feed transcript fails with a message saying which key to add.
 
+**Local speech-to-text, no key.** Put `POD_TLDR_STT=local` in the same file (or pass `--stt local` once) and the script runs [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on your computer. `/library-setup` asks whether you want a key or local when `keys.env` has no key, and for local it does both steps below. By hand:
+
+```bash
+mkdir -p ~/.config/pod-tldr
+printf 'POD_TLDR_STT=local\n' >> ~/.config/pod-tldr/keys.env
+chmod 600 ~/.config/pod-tldr/keys.env
+```
+
+Then run `python3 <plugin folder>/skills/summarize/scripts/fetch_transcript.py --prepare-local`. It installs faster-whisper, downloads the speech model, checks that it loads, and prints the device and model it will use. It stops after 9 minutes; if the download isn't finished by then, run it again and it carries on. Queue runs don't download the model themselves: until it is there, they fail podcast episodes that need speech-to-text with a message to run `/library-setup`. `/summarize` in a session you're watching downloads it on first use.
+
+- **Needs [`uv`](https://docs.astral.sh/uv/).** The script reruns itself with `uv run`, which installs `faster-whisper` 1.2.1 (about 150 MB with its libraries) on the first run. Without uv: `python3 -m pip install --user faster-whisper==1.2.1 av==18.1.1` (on Python 3.10 use `av==17.1.0`, on 3.9 `av==15.1.0`). ffmpeg is not needed.
+- **Downloads a model once**, into the Hugging Face cache (`~/.cache/huggingface`): `small` (about 0.5 GB) on the CPU, or `large-v3-turbo` (about 1.6 GB) on an NVIDIA GPU whose CUDA 12 and cuDNN 9 libraries are installed. `POD_TLDR_LOCAL_MODEL` picks another (`base` is faster and rougher, `medium` slower and better); `POD_TLDR_LOCAL_DEVICE=cpu` skips the GPU.
+- **Speed.** On a 6-core laptop CPU, `small` hears about 7 minutes of audio per minute: a 1-hour episode takes about 9 minutes, plus loading the model. Older or smaller CPUs are slower; a GPU is much faster. Groq does the same hour in well under a minute. The script prints its progress while it works.
+- **Long episodes run in rounds.** One run of the script stops after 8 minutes (`POD_TLDR_LOCAL_STT_TIMEOUT`, 480 seconds), so it fits in one Claude Code shell command. It keeps the audio and what it has heard so far under `~/.cache/pod-tldr/stt/`, exits with code 5, and the skill runs the same command again (up to 5 runs), which carries on where it stopped. A finished transcript stays there for 3 days (the audio is removed), so if a run stops before it saves the summary, the next one doesn't transcribe the episode again. Only one run at a time works on an episode: a second one (say, `/summarize` while the watcher is on the same link) stops at once and says so. The queue holds a podcast for an hour (instead of 15 minutes) when local is set, a queue run does at most one podcast episode, and the watcher gives a run 55 minutes instead of 30. A watcher installed before this change needs reinstalling (`/library-setup`, then Reinstall) to get the longer limit.
+- If a GPU looks usable but fails, the script carries on with the CPU and skips the GPU for the next 3 days.
+- Chinese works with the same models; `POD_TLDR_STT=local` applies to every language, so it replaces `fun-asr` too.
+
 **Long episodes.** Groq takes files up to 25 MB, about 25 minutes of typical podcast audio. A bigger file is cut with [ffmpeg](https://ffmpeg.org/) into 20-minute mono 16 kHz MP3 chunks (about 5 MB each); each chunk is transcribed on its own and its timestamps are shifted by the chunk's start, so the lines read as one transcript. A word on a chunk boundary may be split. Without ffmpeg, a file over the limit fails with a message to install it. `fun-asr` reads the audio from its public link itself (files up to 2 GB / 12 hours), so nothing is downloaded or split for Chinese episodes. Speech-to-text stops after 13 minutes so a queue run's 15-minute claim does not run out.
 
-Settings, all optional: `POD_TLDR_CHUNK_SECONDS` (1200), `POD_TLDR_GROQ_MAX_MB` (24; raise it on a paid Groq tier), `POD_TLDR_MAX_AUDIO_MB` (1024), `POD_TLDR_STT_TIMEOUT` (780 seconds), `POD_TLDR_GROQ_MODEL`, `POD_TLDR_DASHSCOPE_MODEL`. The script reads feeds, transcripts and audio from public hosts only; `POD_TLDR_ALLOW_PRIVATE=1` allows a feed on your own network.
+Settings, all optional: `POD_TLDR_CHUNK_SECONDS` (1200), `POD_TLDR_GROQ_MAX_MB` (24; raise it on a paid Groq tier), `POD_TLDR_MAX_AUDIO_MB` (1024), `POD_TLDR_STT_TIMEOUT` (780 seconds), `POD_TLDR_GROQ_MODEL`, `POD_TLDR_DASHSCOPE_MODEL`, `POD_TLDR_STT` (`groq`, `dashscope` or `local`: always use that one), `POD_TLDR_LOCAL_MODEL`, `POD_TLDR_LOCAL_DEVICE`, `POD_TLDR_LOCAL_STT_TIMEOUT` (480 seconds). The script reads feeds, transcripts and audio from public hosts only; `POD_TLDR_ALLOW_PRIVATE=1` allows a feed on your own network.
 
 ## Set up
 

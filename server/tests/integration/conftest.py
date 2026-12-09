@@ -49,7 +49,7 @@ def feed_url(tag: str) -> str:
 
 
 def fake_feed(request: httpx.Request) -> httpx.Response:
-    """/<tag>.xml: a show with two English episodes, <tag>-1 (older) and <tag>-2 (newer, with a transcript)."""
+    """/<tag>.xml: a show with two English episodes, <tag>-1 (older, the show's cover) and <tag>-2 (newer, its own cover and a transcript)."""
     tag = request.url.path.strip("/").removesuffix(".xml")
     if tag.startswith("missing"):
         return httpx.Response(404)
@@ -58,12 +58,14 @@ def fake_feed(request: httpx.Request) -> httpx.Response:
      xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
 <title>Show {tag}</title><link>https://show.podcast.example/{tag}</link><language>en</language>
 <itunes:category text="Technology"/>
+<itunes:image href="https://img.podcast.example/{tag}.jpg"/>
 <item><title>Episode one of {tag}</title><guid>{tag}-1</guid>
   <pubDate>Mon, 01 Dec 2025 10:00:00 GMT</pubDate><itunes:duration>45:00</itunes:duration>
   <enclosure url="https://cdn.podcast.example/{tag}-1.mp3" type="audio/mpeg" length="1"/></item>
 <item><title>Episode two of {tag}</title><guid>{tag}-2</guid>
   <pubDate>Tue, 02 Dec 2025 10:00:00 GMT</pubDate><itunes:duration>3600</itunes:duration>
   <enclosure url="https://cdn.podcast.example/{tag}-2.mp3" type="audio/mpeg" length="1"/>
+  <itunes:image href="https://img.podcast.example/{tag}-2.jpg"/>
   <podcast:transcript url="https://show.podcast.example/{tag}-2.srt" type="application/x-subrip"/></item>
 </channel></rss>"""
     return httpx.Response(200, content=body.encode())
