@@ -56,6 +56,10 @@ class ItemMetadata:
     # A better link to open than the one match() could build without the network
     # (a podcast episode's audio file). Used only when the item is first stored.
     canonical_url: str | None = None
+    # The item this link stands for when it is stored under another platform's
+    # key: an Apple Podcasts episode is stored as its feed episode, with the
+    # Apple id among the aliases. None: the link's own match is the item.
+    stored_as: LinkMatch | None = None
 
 
 class ResolveError(Exception):

@@ -1,18 +1,19 @@
 """Platforms planned for later phases. Link matching only; nothing here resolves.
 
-Podcast RSS feeds are in feed.py. Bilibili's b23.tv short links need a
-redirect lookup, so they are not matched.
+Podcast RSS feeds are in feed.py and Apple Podcasts in apple.py. Bilibili's
+b23.tv short links need a redirect lookup, so they are not matched.
 
 Thumbnails: none of these platforms has an image address that can be built
 from an id, so when a provider here becomes resolvable its ``resolve`` must
 set ``ItemMetadata.thumbnail_url`` from the platform's own metadata:
 
-* Apple Podcasts: ``artworkUrl600`` from the iTunes lookup API
-  (``https://itunes.apple.com/lookup?id=<episode>&entity=podcastEpisode``),
-  falling back to the show's artwork.
 * Xiaoyuzhou: the episode's cover image (falling back to the podcast's).
 * Bilibili: the video's cover (``pic`` in the view API).
 * Spotify: the episode's image from the oEmbed or Web API answer.
+
+(Apple Podcasts takes ``artworkUrl600`` from the iTunes lookup by *show* id,
+``lookup?id=<show>&entity=podcastEpisode``. A lookup by the episode id returns
+no results, with or without ``entity``.)
 
 Pass the address as the platform gives it. The server keeps only an https one
 (``models.thumbnail_url``) and stores none otherwise; an ``http:`` address is
@@ -34,27 +35,6 @@ class _MatchOnly:
 
     async def resolve(self, match: LinkMatch, http: httpx.AsyncClient) -> ItemMetadata:
         raise NotImplementedError(f"{match.platform} links cannot be resolved yet")
-
-
-class ApplePodcastsProvider(_MatchOnly):
-    """podcasts.apple.com/<cc>/podcast/<slug>/id<show>?i=<episode>. A show link alone is not an item."""
-
-    platform = "apple_podcasts"
-
-    def match(self, url: SplitResult) -> LinkMatch | None:
-        if bare_host(url) != "podcasts.apple.com":
-            return None
-        parts = path_parts(url)
-        show = next((p[2:] for p in parts if re.fullmatch(r"id\d{1,20}", p)), None)
-        episode = parse_qs(url.query).get("i", [""])[0]
-        if "podcast" not in parts or not show or not re.fullmatch(r"\d{1,20}", episode):
-            return None
-        return LinkMatch(
-            self.platform,
-            episode,
-            f"https://podcasts.apple.com/podcast/id{show}?i={episode}",
-            "audio",
-        )
 
 
 class XiaoyuzhouProvider(_MatchOnly):

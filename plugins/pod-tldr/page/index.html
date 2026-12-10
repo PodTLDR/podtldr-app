@@ -759,7 +759,9 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
   function httpsUrl(u) { return typeof u === "string" && /^https:\/\/[^\s]+$/.test(u) && u.length <= 2048 ? u : ""; }
   // What enqueue takes to name the item again: a YouTube link, or the podcast's own id (an episode link or audio link).
   function itemLink(it) { return it.platform === "youtube" ? watchUrl(it.platform_id) : str(it.platform_id, 2048); }
-  var EPISODE_RE = /#guid=|\.(mp3|m4a|m4b|aac|ogg|oga|opus|wav|flac|mp4)(\?|#|$)/i;
+  // An episode link, an audio file, or an Apple Podcasts episode (?i=<episode>). An Apple show link
+  // without ?i= is read as a feed: the server looks up the feed Apple lists for the show.
+  var EPISODE_RE = /#guid=|\.(mp3|m4a|m4b|aac|ogg|oga|opus|wav|flac|mp4)(\?|#|$)|^(https?:\/\/)?(www\.)?podcasts\.apple\.com\/[^?#]*\?(.*&)?i=\d/i;
 
   // videoId is the page's key for an item: the YouTube video ID, or the server's item_id for anything else.
   function fromLibrary(r) {
@@ -1632,8 +1634,8 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     var id = parseVideoId(linkEl.value), raw = linkEl.value.trim();
     if (!id) {
       if (!raw) { setStatus("Paste a video link, a podcast episode or a podcast feed first.", true); linkEl.focus(); return; }
-      // A podcast episode (an episode link with #guid=, or its audio file) is queued as it is;
-      // any other link is read as a podcast feed, to pick an episode from.
+      // A podcast episode (an episode link with #guid=, its audio file, or its Apple Podcasts link)
+      // is queued as it is; any other link is read as a podcast feed, to pick an episode from.
       if (EPISODE_RE.test(raw)) { $("feed").hidden = true; enqueueLink(raw, false, null); }
       else openFeed(raw);
       return;
