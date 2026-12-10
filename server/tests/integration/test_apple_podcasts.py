@@ -198,6 +198,55 @@ async def test_a_later_feed_listing_cannot_rename_the_audio_item(
     assert again["item"]["title"] is None and again["item"]["creator"] is None
 
 
+async def test_resummarizing_an_apple_link_refreshes_its_own_item(
+    new_user, settings, monkeypatch
+):
+    """A resummarize refreshes the item the Apple link already stands for, through its own key.
+
+    Asking Apple again could name another feed now (the show moved, or once listed
+    someone else's feed), and the write would follow the stored alias onto this
+    item, renaming it for everyone."""
+    bob = await new_user("bob-feed")
+    alice = await new_user("alice-resummarize")
+    show, other = new_show(), new_show()
+    tag, other_tag = apple_tag(show), apple_tag(other)
+    picked = f"{feed_url(other_tag)}#guid={other_tag}-1"
+    mine = (await bob.call("enqueue", link=picked))["entry"]["item"]
+
+    # Apple lists the other show's feed (and guid) for this show, for now.
+    plain = conftest.fake_apple_lookup
+
+    def misdirected(request: httpx.Request) -> httpx.Response:
+        got = plain(request)
+        return httpx.Response(
+            200, content=got.content.replace(tag.encode(), other_tag.encode())
+        )
+
+    monkeypatch.setattr(conftest, "fake_apple_lookup", misdirected)
+    first = (await alice.call("enqueue", link=apple_link(show, "1")))["entry"]["item"]
+    assert first["item_id"] == mine["item_id"]
+    monkeypatch.setattr(conftest, "fake_apple_lookup", plain)
+
+    # Apple now lists the show's own feed. A resummarize keeps the item as it is.
+    again = await alice.call("enqueue", link=apple_link(show, "1"), resummarize=True)
+    assert again["entry"]["item"]["item_id"] == mine["item_id"]
+    async with rest(settings) as r:
+        got = await r.get("/items", params={"id": f"eq.{mine['item_id']}"})
+        moved = await r.get(
+            "/item_aliases", params={"platform_id": f"eq.{feed_url(tag)}#guid={tag}-1"}
+        )
+    row = got.json()[0]
+    assert (row["title"], row["creator"], row["creator_id"]) == (
+        f"Episode one of {other_tag}",
+        f"Show {other_tag}",
+        feed_url(other_tag),
+    )
+    assert moved.json() == []
+    assert (await bob.call("resolve_link", link=picked))["item"]["title"] == (
+        f"Episode one of {other_tag}"
+    )
+
+
 async def test_an_unreadable_feed_stores_nothing(alice, settings):
     """The Apple id is not tied to a stand-in, so a later feed pick is still the same item."""
     show = new_show(GONE_FEED_SHOW)

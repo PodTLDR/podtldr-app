@@ -454,6 +454,20 @@ def create_server(
         A fresh value replaces the stored one; a missing one never blanks it."""
         require_supported(m)
         known = await store().find_item(m.platform, m.platform_id)
+        if known and stored_elsewhere(m):
+            # Already tied to its item (an Apple episode, by its alias). Asking the
+            # platform again could name a different item now (the show changed
+            # its feed), and the write would follow the alias onto this one,
+            # renaming it for everyone. Refresh the item through its own key.
+            own = LinkMatch(
+                known["platform"],
+                known["platform_id"],
+                known["canonical_url"],
+                known["media_type"],
+            )
+            return await ensure_item(
+                own, reject_missing=reject_missing, refresh=refresh
+            )
         if known and known.get("title") and not refresh:
             return known
         meta, exists, why = await lookup(m)
