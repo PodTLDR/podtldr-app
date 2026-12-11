@@ -2,9 +2,9 @@
 
 The queue and the summary library live on the Pod TLDR server
 (`https://mcp.podtldr.app/mcp`). The plugin ships an entry for it, named
-`Pod TLDR`. Installed in claude.ai, the plugin brings it as a connector on the
+`Pod_TLDR`. Installed in claude.ai, the plugin brings it as a connector on the
 user's account; installed with `/plugin install`, it is a Claude Code entry
-(`plugin:pod-tldr:Pod TLDR` in `/mcp`). The library page reaches the server
+(`plugin:pod-tldr:Pod_TLDR` in `/mcp`). The library page reaches the server
 through Pod TLDR on the claude.ai account.
 
 ## Find the tools
@@ -44,8 +44,8 @@ If more than one connected server has them, use the plugin's entry
    > Connect Pod TLDR: if the plugin is installed in claude.ai, connect
    > Pod TLDR on its page (Customize, Plugins, pod-tldr) and start a new
    > session. If it is installed only in Claude Code, run `/mcp`, choose
-   > `plugin:pod-tldr:Pod TLDR` and authenticate (or run
-   > `claude mcp login "plugin:pod-tldr:Pod TLDR"` in a terminal, then start
+   > `plugin:pod-tldr:Pod_TLDR` and authenticate (or run
+   > `claude mcp login "plugin:pod-tldr:Pod_TLDR"` in a terminal, then start
    > a new session).
 
    Do not try another way to reach the server.
@@ -105,7 +105,7 @@ If the result lists fields in `truncated`, mention it in one line.
   retry a write more than once.
 - A 401 or a sign-in error means the sign-in lapsed. If the tools in use are
   the plugin's (`mcp__plugin_pod-tldr_Pod_TLDR__…`), tell the user to
-  sign in again with `/mcp` or `claude mcp login "plugin:pod-tldr:Pod TLDR"`.
+  sign in again with `/mcp` or `claude mcp login "plugin:pod-tldr:Pod_TLDR"`.
   If they are the connector's (`mcp__claude_ai_Pod_TLDR__…`, or
   `mcp__<id>__…` in the desktop app), tell them to reconnect Pod TLDR in
   claude.ai: on the plugin's page (Customize, Plugins, pod-tldr), or in

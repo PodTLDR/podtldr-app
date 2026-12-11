@@ -4,7 +4,7 @@ Paste a YouTube URL and get a bottom line, ranked key ideas and timestamped chap
 
 ## Install
 
-In claude.ai or the Claude desktop app, open **Customize**, then **Plugins**, choose **Add**, then **Add marketplace**, and enter `PodTLDR/podtldr-app`. Install **pod-tldr**, then on its page, under **Connectors**, connect **Pod TLDR** and sign in. The plugin and its connector then follow your Claude account to chat on the web, desktop and mobile, your library page, and Claude Code.
+In claude.ai or the Claude desktop app, open **Customize**, then **Plugins**, choose **Add**, then **Add marketplace**, and enter `PodTLDR/podtldr-app`. Install **pod-tldr**, then on its page, under **Connectors**, connect Pod TLDR (its connector is named `Pod_TLDR`) and sign in. The plugin and its connector then follow your Claude account to chat on the web, desktop and mobile, your library page, and Claude Code.
 
 To install it in Claude Code only:
 
@@ -13,7 +13,7 @@ To install it in Claude Code only:
 /plugin install pod-tldr@pod-tldr
 ```
 
-and sign in with `/mcp` (choose `plugin:pod-tldr:Pod TLDR`). That install stays on your computer, so for the library page also install the plugin in claude.ai, or add a custom connector there named exactly `Pod TLDR` with the address `https://mcp.podtldr.app/mcp`.
+and sign in with `/mcp` (choose `plugin:pod-tldr:Pod_TLDR`). That install stays on your computer, so for the library page also install the plugin in claude.ai, or add a custom connector there named exactly `Pod_TLDR` with the address `https://mcp.podtldr.app/mcp`.
 
 ## Set up and use
 
@@ -28,7 +28,7 @@ Details are in the [plugin README](plugins/pod-tldr/README.md).
 
 ## Server
 
-The server is in [`server/`](server/README.md) and its database in `supabase/`. The plugin brings it as a server named `Pod TLDR`: a connector on your claude.ai account when the plugin is installed there, or a Claude Code entry. The library page reaches it through the claude.ai connector named `Pod TLDR`.
+The server is in [`server/`](server/README.md) and its database in `supabase/`. The plugin brings it as a server named `Pod_TLDR`: a connector on your claude.ai account when the plugin is installed there, or a Claude Code entry. The library page reaches it through the claude.ai connector of that name (or `Pod TLDR`, its name before 0.7.1).
 
 ## Contributing
 

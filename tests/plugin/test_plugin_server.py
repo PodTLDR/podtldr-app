@@ -16,6 +16,7 @@ PLUGIN = ROOT / "plugins" / "pod-tldr"
 MANIFEST = PLUGIN / ".claude-plugin" / "plugin.json"
 MCP_JSON = PLUGIN / ".mcp.json"
 SETUP = PLUGIN / "skills" / "library-setup" / "SKILL.md"
+WATCHER = PLUGIN / "watcher" / "pod_tldr_watch.py"
 REFERENCE = PLUGIN / "reference" / "pod-tldr.md"
 SERVER_APP = ROOT / "server" / "src" / "summarizer_mcp" / "app.py"
 
@@ -60,6 +61,27 @@ def server_tools() -> set[str]:
 def test_plugin_server_is_the_hosted_http_endpoint():
     _, cfg = plugin_server()
     assert cfg == {"type": "http", "url": URL}
+
+
+def test_server_name_is_one_codex_accepts():
+    """Codex refuses to start a server whose name has any other character, such as a space."""
+    name, _ = plugin_server()
+    assert re.fullmatch(r"[a-zA-Z0-9_:@/.-]+", name), name
+
+
+def test_docs_give_the_sign_in_name_of_the_plugin_server():
+    name, _ = plugin_server()
+    for doc in [*DOCS, ROOT / "site" / "index.html"]:
+        for said in re.findall(
+            r"plugin:pod-tldr:(Pod.TLDR)", doc.read_text(encoding="utf-8")
+        ):
+            assert said == name, doc.relative_to(ROOT)
+
+
+def test_watcher_allows_both_tool_name_forms():
+    src = WATCHER.read_text(encoding="utf-8")
+    for prefix in (CONNECTOR_PREFIX, plugin_prefix()):
+        assert f'["{prefix}" + t for t in QUEUE_TOOLS]' in src, prefix
 
 
 def test_documented_prefix_matches_the_manifest():
