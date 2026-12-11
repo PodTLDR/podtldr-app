@@ -61,6 +61,11 @@ If you change `server/pyproject.toml`, run `uv lock` and commit `uv.lock`; CI fa
 - Write commit subjects in the imperative, capitalised, with no trailing period: "Add a Bilibili provider", not "added bilibili provider."
 - Fill in the pull request template. Link the issue it closes.
 - Pull requests are squash-merged, so the title becomes the commit subject on `main`.
+- Area labels (`area:plugin`, `area:server`, `area:db`, `area:site`) are added automatically from the paths you change. A maintainer adds `breaking` by hand when a change breaks something for users or for older plugin versions.
+
+## Releases
+
+The site deploys from `main`; the server, database and plugin are released by a maintainer. Plugin changes reach existing installs only when a release bumps the plugin's version, but new installs get `main` straight away, so `main` must always be installable. See [docs/RELEASING.md](docs/RELEASING.md) for the whole process and the compatibility rules a change must follow.
 
 ## License
 
