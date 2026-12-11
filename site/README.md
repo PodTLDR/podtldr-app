@@ -7,6 +7,9 @@ The copy follows [`docs/marketing/home-page-copy.md`](../docs/marketing/home-pag
 | File | What it is |
 |---|---|
 | `index.html` | The page. |
+| `404.html` | The not-found page. Without a top-level `404.html`, Cloudflare Pages treats the folder as a single-page app and serves `index.html` for every unknown path, `/robots.txt` included. |
+| `robots.txt` | Allows every crawler, AI search crawlers included, and points to the sitemap. |
+| `sitemap.xml` | The one page; bump its `lastmod` when the copy changes. |
 | `style.css` | Its styles. The tokens are copies of `design/tokens.css`, checked by `tests/plugin/test_design_tokens.py`. |
 | `fonts/` | Geist and Geist Mono (Latin, variable weight, SIL Open Font License), copies of the server's `static/vendor/` files. |
 | `samples.js` | Rotates the three sample summaries in the hero: dots to pick one, pauses on hover or focus, and stays still for reduced motion. |
@@ -33,7 +36,8 @@ and open `http://localhost:8000`. (`_headers` and `_redirects` only take effect 
 2. Production branch `main`. Framework preset **None**, build command empty, build output directory `site`. Under **Build watch paths** (Settings → Build), include only `site/*` so other changes don't redeploy it.
 3. Project → **Custom domains** → **Set up a custom domain**: `podtldr.app`. The zone is already on Cloudflare, so it adds the record itself.
 4. Add `www.podtldr.app` as a second custom domain on the same project (so it gets a certificate and a DNS record), then redirect it to the apex: zone `podtldr.app` → **Rules** → **Redirect Rules** → **Create rule** → template **Redirect from WWW to root**, or by hand: when hostname equals `www.podtldr.app`, dynamic redirect to `concat("https://podtldr.app", http.request.uri.path)`, status 301, preserve query string. (Pages' `_redirects` matches paths only, not hosts, so this can't live in this folder.)
-5. Check: `https://podtldr.app` shows the page, `https://www.podtldr.app/x` answers 301 to `https://podtldr.app/x`, and `https://podtldr.app/privacy` answers 301 to `https://mcp.podtldr.app/privacy`.
+5. Let AI search crawlers in. In the zone's bot settings (Security → Bots, or AI Crawl Control on newer dashboards), make sure AI crawlers aren't blocked and that a managed robots.txt, if turned on, doesn't disallow them. Blocking OAI-SearchBot or PerplexityBot keeps the page out of ChatGPT search and Perplexity answers; blocking only training crawlers (GPTBot, Google-Extended) doesn't affect live answers.
+6. Check: `https://podtldr.app` shows the page, `https://podtldr.app/robots.txt` shows the file above (not the page), `https://podtldr.app/nope` answers 404, `https://www.podtldr.app/x` answers 301 to `https://podtldr.app/x`, and `https://podtldr.app/privacy` answers 301 to `https://mcp.podtldr.app/privacy`.
 
 ### 2. The server
 
