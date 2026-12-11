@@ -80,8 +80,9 @@ allowed that one command and no other shell command.
       use `error: "No speech-to-text set up: add GROQ_API_KEY (or
       DASHSCOPE_API_KEY for Chinese), or POD_TLDR_STT=local, to
       ~/.config/pod-tldr/keys.env."`. If its message says faster-whisper
-      is missing, use `error: "Local speech-to-text needs uv: install it
-      from https://docs.astral.sh/uv/."`. If it says the speech model is not
+      is not installed, use `error: "Local speech-to-text needs
+      faster-whisper, which isn't set up: run /library-setup, then queue
+      this again."`. If it says the speech model is not
       downloaded, use `error: "Local speech-to-text's model isn't downloaded
       yet: run /library-setup, then queue this again."`.
       Go on to the next one.

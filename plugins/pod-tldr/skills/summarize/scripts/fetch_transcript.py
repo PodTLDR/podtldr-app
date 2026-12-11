@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-# /// script
-# requires-python = ">=3.9"
-# dependencies = ["youtube-transcript-api==1.2.6"]
-# ///
 """Fetch a YouTube video's transcript as timestamped text.
 
 Usage: fetch_transcript.py <url-or-id> [--lang en,es] [--max-chars N]
@@ -12,24 +8,24 @@ Usage: fetch_transcript.py <url-or-id> [--lang en,es] [--max-chars N]
 Any other link (a podcast episode, <feed URL>#guid=<guid>, an episode's audio
 file, or a feed URL to list) is handed to fetch_audio_transcript.py next to
 this file, so one command serves every platform. --lang, --stt and
---no-model-download pass through, and --prepare-local (install local
+--no-model-download pass through, and --prepare-local (check local
 speech-to-text and download its model now) goes to that script too.
 
 --check only says whether this machine can fetch transcripts: it exits 3 in a
 Claude Code cloud session (CLAUDE_CODE_REMOTE is set), where YouTube blocks
 the requests, and 0 otherwise. It fetches nothing. It also prints
 `stt: <provider>` when POD_TLDR_STT chooses podcasts' speech-to-text, and
-`stt: local (model not downloaded)` when local speech-to-text has no model yet.
+`stt: local (faster-whisper not installed)` or `stt: local (model not downloaded)`
+when local speech-to-text is not ready yet.
 
 Long transcripts are written to ~/.cache/pod-tldr/transcripts/, one fixed
 place, so a headless run can be allowed to read exactly that folder.
 
 Backends, tried in order:
-  1. youtube-transcript-api  (if this Python cannot import it and `uv` is on
-                              PATH, the script reruns itself with
-                              `uv run --script`, which installs the dependency
-                              declared in the header above into uv's cache)
-  2. yt-dlp                  (if on PATH)
+  1. youtube-transcript-api, bundled in vendor/ next to this file
+  2. yt-dlp, if it is on PATH
+
+This script installs nothing: it needs only Python 3.9+.
 """
 
 import argparse
@@ -44,14 +40,10 @@ import urllib.parse
 import urllib.request
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
-UV_RERUN_ENV = "YT_SUMMARY_UV_RERUN"
-NO_BACKEND_MSG = (
-    "error: no transcript backend installed. Do one of these, then retry:\n"
-    "  - install uv (https://docs.astral.sh/uv/); the script then installs "
-    "youtube-transcript-api by itself\n"
-    "  - python3 -m pip install --user youtube-transcript-api==1.2.6 "
-    "(some systems block this; use uv there)\n"
-    "  - put yt-dlp on PATH"
+VENDOR_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor")
+CERTIFICATES_HINT = (
+    "\nhint: this Python cannot check HTTPS certificates. With Python from python.org "
+    "on a Mac, run `Install Certificates.command` in its Applications folder once."
 )
 
 
@@ -140,47 +132,18 @@ def fetch_page_facts(vid: str) -> dict:
     return facts
 
 
-def rerun_with_uv_if_needed() -> None:
-    """Rerun this script under `uv run --script` if youtube-transcript-api is
-    missing and uv is available. Returns only if no rerun happens."""
-    if os.environ.get(UV_RERUN_ENV):
-        return  # already running under uv: do not loop
-    try:
-        import youtube_transcript_api  # noqa: F401
-
-        return
-    except ImportError:
-        pass
-    uv = shutil.which("uv")
-    if not uv:
-        return
-    env = dict(os.environ, **{UV_RERUN_ENV: "1"})
-    cmd = [uv, "run", "--quiet", "--script", os.path.abspath(__file__), *sys.argv[1:]]
-    sys.exit(subprocess.call(cmd, env=env))
-
-
 def via_transcript_api(vid: str, langs: list[str]):
-    try:
-        import youtube_transcript_api as yta
-    except ImportError:
-        return None
-    Api = yta.YouTubeTranscriptApi
-    if hasattr(Api, "list_transcripts") and not hasattr(Api(), "list"):
-        tlist = Api.list_transcripts(vid)  # < 1.0
-    else:
-        tlist = Api().list(vid)  # >= 1.0
+    if VENDOR_DIR not in sys.path:
+        sys.path.insert(0, VENDOR_DIR)
+    from youtube_transcript_api import NoTranscriptFound, YouTubeTranscriptApi
+
+    tlist = YouTubeTranscriptApi().list(vid)
     try:
         t = tlist.find_transcript(langs)
-    except Exception:
+    except NoTranscriptFound:
         t = next(iter(tlist))  # any available language
-    data = t.fetch()
-    segs = [
-        (s["start"], s["text"]) if isinstance(s, dict) else (s.start, s.text)
-        for s in data
-    ]
-    generated = getattr(t, "is_generated", None)
-    captions = "unknown" if generated is None else ("auto" if generated else "manual")
-    return segs, t.language_code, captions
+    segs = [(s.start, s.text) for s in t.fetch()]
+    return segs, t.language_code, "auto" if t.is_generated else "manual"
 
 
 def via_ytdlp(vid: str, langs: list[str]):
@@ -259,10 +222,16 @@ def check():
     # Which speech-to-text podcasts get by default, when one is chosen (POD_TLDR_STT).
     # run-queue holds podcast claims longer when it is `local`.
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from fetch_audio_transcript import local_model_ready, stt_preference
+    from fetch_audio_transcript import (
+        engine_installed,
+        local_model_ready,
+        stt_preference,
+    )
 
     pref = stt_preference()
-    if pref == "local" and not local_model_ready():
+    if pref == "local" and not engine_installed():
+        print("stt: local (faster-whisper not installed)")
+    elif pref == "local" and not local_model_ready():
         print("stt: local (model not downloaded)")
     elif pref:
         print(f"stt: {pref}")
@@ -321,7 +290,6 @@ def main():
 
     vid = extract_video_id(a.video)
     langs = [c.strip() for c in (a.lang or "en").split(",") if c.strip()]
-    rerun_with_uv_if_needed()
 
     result, errors = None, []
     for backend in (via_transcript_api, via_ytdlp):
@@ -334,11 +302,11 @@ def main():
             break
 
     if result is None:
-        if not errors:
-            sys.exit(NO_BACKEND_MSG)
         sys.exit(
             "error: could not fetch transcript (captions may be disabled, "
-            "or the video is private/age-restricted).\n" + "\n".join(errors)
+            "or the video is private/age-restricted).\n"
+            + "\n".join(errors)
+            + (CERTIFICATES_HINT if "CERTIFICATE_VERIFY_FAILED" in str(errors) else "")
         )
 
     segs, lang, captions = result

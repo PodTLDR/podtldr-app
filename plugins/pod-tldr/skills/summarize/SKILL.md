@@ -24,20 +24,9 @@ The script prints a header (title, channel, channel URL and ID, publish date,
 video ID, language, caption type) and then the
 transcript as `[mm:ss|<seconds>s] text` lines (the seconds value is what goes in `?t=` links).
 
-If `uv` is on PATH and `youtube-transcript-api` is not installed, the script
-reruns itself with `uv run`, which installs the package. The first such run
-takes a few seconds longer.
-
-**If it exits with "no transcript backend installed"**, the machine has none of
-`uv`, `youtube-transcript-api` or `yt-dlp`. Try this install, then retry:
-
-```bash
-python3 -m pip install --user youtube-transcript-api==1.2.6
-```
-
-If pip is missing or the install fails with "externally-managed-environment",
-do not force it with `--break-system-packages`. Tell the user to install `uv`
-(https://docs.astral.sh/uv/), then retry.
+The script needs only Python 3.9 or later: the library that reads the captions
+is bundled with it. If that library fails and `yt-dlp` is on PATH, the script
+tries `yt-dlp`.
 
 **If the video has no captions** or is private/age-restricted, tell the user
 plainly. Do not invent a summary from the title alone.
@@ -68,8 +57,8 @@ Pass either to the same script.
   `~/.config/pod-tldr/keys.env`, or the user asks for it (`--stt local`), the
   script runs Whisper on this computer. It is much slower than the cloud
   (about 10 minutes for a 1-hour episode on a laptop CPU), and the first run
-  installs faster-whisper with `uv` and downloads a speech model (about
-  0.5 GB); say so before running it. Run podcast commands with the Bash tool's longest
+  downloads a speech model (about 0.5 GB); say so before running it. It needs
+  faster-whisper, which the user installs themselves. Run podcast commands with the Bash tool's longest
   timeout (600000 ms).
 - **Exit code 5** means local speech-to-text is not finished: one run stops
   after 8 minutes and keeps its progress. Run the same command again, as it
@@ -80,7 +69,8 @@ Pass either to the same script.
   `~/.config/pod-tldr/keys.env` and runs `chmod 600` on it, or exports the
   variable; or, with no key, adds `POD_TLDR_STT=local` there. Never ask the
   user to paste a key into the chat. If the message says faster-whisper is
-  missing, the user installs `uv` (https://docs.astral.sh/uv/). If it says the
+  not installed, show it and point to "Local speech-to-text" in the plugin's
+  README; do not install it for them. If it says the
   speech model is not downloaded, say its size and run
   `python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" --prepare-local`
   (600000 ms timeout; exit 5 means run it again), then the episode again.

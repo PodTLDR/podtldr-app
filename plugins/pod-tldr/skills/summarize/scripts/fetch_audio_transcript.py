@@ -1,21 +1,10 @@
 #!/usr/bin/env python3
-# /// script
-# requires-python = ">=3.9"
-# dependencies = [
-#     "faster-whisper==1.2.1",
-#     "av==15.1.0; python_version < '3.10'",
-#     "av==17.1.0; python_version == '3.10'",
-#     "av==18.1.1; python_version >= '3.11'",
-# ]
-# [tool.uv]
-# exclude-newer = "2026-12-01T00:00:00Z"
-# ///
 """Fetch a podcast episode's transcript as timestamped text.
 
 Usage: fetch_audio_transcript.py <episode> [--lang zh] [--stt auto|groq|dashscope|local] [--max-chars N]
                                  [--no-model-download]
        fetch_audio_transcript.py <feed URL>             (lists the feed's episodes)
-       fetch_audio_transcript.py --prepare-local        (installs local speech-to-text now)
+       fetch_audio_transcript.py --prepare-local        (gets local speech-to-text ready now)
 
 <episode> is an episode link, <feed URL>#guid=<guid> (the Pod TLDR library page
 and list_feed_episodes give these), or the episode's audio file link.
@@ -60,7 +49,7 @@ shell command; if the episode is not done by then, it keeps what it has under
 ~/.cache/pod-tldr/stt/ and exits with code 5, and running the same command
 again carries on from there. A finished transcript stays there for 3 days (the
 audio does not), so running the episode again soon takes it from there.
---prepare-local installs faster-whisper and downloads the model ahead (library
+--prepare-local checks faster-whisper and downloads the model ahead (library
 setup runs it), checks that the model loads, and records it in
 ~/.cache/pod-tldr/local-stt.json; exit 5 means the download is not finished
 and running it again carries on. With --no-model-download a run that would
@@ -72,9 +61,10 @@ are listed), 4 no speech-to-text set up (no key, or faster-whisper missing),
 5 local speech-to-text not finished yet: run the same command again.
 
 The cloud paths use only the standard library, so they run on any Python 3.9+.
-Local speech-to-text needs faster-whisper: if this Python cannot import it and
-`uv` is installed, the script reruns itself with `uv run --script`, which
-installs the versions pinned in the header above into uv's cache.
+Local speech-to-text needs faster-whisper, which the user installs; this script
+never installs it. If this Python cannot import it, the script reruns itself with
+the Python that POD_TLDR_LOCAL_PYTHON names (in the environment or keys.env), for
+example the one in a virtual environment that has it.
 """
 
 from __future__ import annotations
@@ -82,6 +72,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import html
+import importlib.util
 import ipaddress
 import json
 import os
@@ -121,8 +112,7 @@ CHUNK_SECONDS = int(os.environ.get("POD_TLDR_CHUNK_SECONDS", "1200"))
 STT_DEADLINE = int(os.environ.get("POD_TLDR_STT_TIMEOUT", "780"))
 # Local speech-to-text is slower than the clouds, so it works in rounds: each
 # run stops after this many seconds and the next run carries on. Kept under the
-# shell tool's 10-minute limit for one command, with room for installing
-# faster-whisper first.
+# shell tool's 10-minute limit for one command.
 LOCAL_BUDGET = int(os.environ.get("POD_TLDR_LOCAL_STT_TIMEOUT", "480"))
 LOCAL_VERSION = "1.2.1"
 LOCAL_PIN = f"faster-whisper=={LOCAL_VERSION}"
@@ -130,17 +120,16 @@ LOCAL_PIN = f"faster-whisper=={LOCAL_VERSION}"
 # most); a download it cannot finish carries on when it is run again.
 PREPARE_BUDGET = 540
 # PyAV 19 dropped an argument faster-whisper 1.2.1 passes when it opens audio.
-# These are the releases uv resolves for each Python under the header's
-# exclude-newer date; the header pins the same ones.
+# These are the releases tested with it for each Python.
 AV_PINS = {(3, 9): "15.1.0", (3, 10): "17.1.0"}
 AV_PIN = "av==" + AV_PINS.get(sys.version_info[:2], "18.1.1")
 LOCAL_DEPS = f"{LOCAL_PIN} {AV_PIN}"
-UV_RERUN_ENV = "POD_TLDR_UV_RERUN"
+RERUN_ENV = "POD_TLDR_LOCAL_RERUN"
 # A round past its deadline still finishes an episode with less than this many
 # seconds of audio left.
 NEAR_END = 30
-# The uv rerun is part of the same round: the parent passes on its deadline
-# (a time.time() value) so the child does not start a fresh budget.
+# A rerun with POD_TLDR_LOCAL_PYTHON is part of the same round: the parent passes
+# on its deadline (a time.time() value) so the child does not start a fresh budget.
 DEADLINE_ENV = "POD_TLDR_LOCAL_DEADLINE"
 STT_CHOICES = ("auto", "groq", "dashscope", "local")
 # Download sizes, said before the first download.
@@ -742,8 +731,8 @@ def split_audio(src, workdir, deadline=None):
         size = os.path.getsize(src) // 1048576
         raise Failed(
             f"the audio file is {size} MB, over Groq's {GROQ_MAX_BYTES // 1048576} MB upload limit, and ffmpeg "
-            "is not installed to split it. Install ffmpeg (https://ffmpeg.org/download.html, or "
-            "`brew install ffmpeg` / `sudo apt install ffmpeg`), then retry."
+            "is not installed to split it. Install ffmpeg (https://ffmpeg.org/download.html), "
+            "then retry."
         )
     chunks, start = [], 0
     while start < 864000:
@@ -944,28 +933,39 @@ def choose_stt(choice, language):
 # ---------------------------------------------------------------- local speech-to-text
 
 
-def find_uv():
-    """uv from PATH, or from where its installer puts it (the watcher's PATH is short)."""
-    found = shutil.which("uv")
-    if found:
-        return found
-    home = os.path.expanduser("~")
-    for path in (
-        os.path.join(home, ".local", "bin", "uv"),
-        os.path.join(home, ".cargo", "bin", "uv"),
-    ):
-        if os.access(path, os.X_OK):
-            return path
-    return None
+def local_python():
+    """The Python that has faster-whisper (POD_TLDR_LOCAL_PYTHON), or None if not set."""
+    path = api_key("POD_TLDR_LOCAL_PYTHON")
+    if not path:
+        return None
+    path = os.path.expanduser(path)
+    if not (os.path.isabs(path) and os.path.isfile(path) and os.access(path, os.X_OK)):
+        raise missing_engine(
+            f"POD_TLDR_LOCAL_PYTHON is {path!r}, which is not the full path of a Python"
+        )
+    return path
+
+
+def engine_installed():
+    """Whether this Python has faster-whisper, or the user set one that does."""
+    try:
+        if importlib.util.find_spec("faster_whisper") or local_python():
+            return True
+    except ValueError:  # already loaded, without a spec
+        return True
+    except Failed:
+        pass
+    return False
 
 
 def missing_engine(detail=""):
     return Failed(
         "local speech-to-text needs the faster-whisper package, which is not installed"
         + (f" ({detail})" if detail else "")
-        + ". Install uv (https://docs.astral.sh/uv/getting-started/installation/) and run "
-        f"again: the script then installs {LOCAL_PIN} by itself. Or install it into this "
-        f"Python: python3 -m pip install --user {LOCAL_DEPS}",
+        + f". Install {LOCAL_DEPS} in a Python virtual environment, as "
+        "https://github.com/SYSTRAN/faster-whisper#installation says, and put "
+        "POD_TLDR_LOCAL_PYTHON=<full path of that environment's python> in "
+        f"{keys_file()}",
         EXIT_NO_KEY,
     )
 
@@ -983,22 +983,20 @@ def _engine_matches(fw):
 
 
 def load_engine(argv, deadline=None):
-    """The faster_whisper module. If it is missing (or not the pinned version), rerun
-    under `uv run --script` (exits), or fail."""
+    """The faster_whisper module. If it is missing (or not the tested version), rerun
+    with the Python the user set in POD_TLDR_LOCAL_PYTHON (exits), or fail."""
+    rerun = bool(os.environ.get(RERUN_ENV))
     try:
         import faster_whisper
     except ImportError as e:
-        if os.environ.get(UV_RERUN_ENV):
-            raise missing_engine(
-                f"uv installed it, but it does not load: {e}"
-            ) from None
-        faster_whisper, why = None, "the first time it installs it, about 150 MB"
+        if rerun:
+            raise missing_engine(f"{sys.executable} cannot load it: {e}") from None
+        faster_whisper = None
     else:
-        if _engine_matches(faster_whisper) or os.environ.get(UV_RERUN_ENV):
+        if rerun or _engine_matches(faster_whisper):
             return faster_whisper
-        why = "this Python has another version of it or of PyAV"
-    uv = find_uv()
-    if not uv:
+    python = local_python()
+    if not python:
         if faster_whisper is not None:
             print(
                 f"note: this Python's faster-whisper or PyAV is not the tested version "
@@ -1007,17 +1005,14 @@ def load_engine(argv, deadline=None):
             )
             return faster_whisper
         raise missing_engine()
-    print(f"Running with uv to load {LOCAL_PIN} ({why})…", file=sys.stderr)
     sys.stderr.flush()
-    env = dict(os.environ, **{UV_RERUN_ENV: "1"})
+    env = dict(os.environ, **{RERUN_ENV: "1"})
     if deadline is not None:
         env[DEADLINE_ENV] = f"{time.time() + deadline - time.monotonic():.3f}"
-    code = subprocess.call(
-        [uv, "run", "--quiet", "--script", os.path.abspath(__file__), *argv], env=env
-    )
+    code = subprocess.call([python, os.path.abspath(__file__), *argv], env=env)
     if code not in (0, EXIT_FAILED, EXIT_NO_KEY, EXIT_AGAIN):
-        # Not one of this script's own answers, so uv itself failed (its message is above).
-        raise missing_engine(f"uv could not install it, exit code {code}")
+        # Not one of this script's own answers, so that Python itself failed.
+        raise missing_engine(f"{python} stopped with exit code {code}")
     sys.exit(code)
 
 
@@ -1252,7 +1247,7 @@ def transcribe_local(
 
     One process at a time works on an episode: a second one (say /summarize while the
     queue watcher is on the same link) stops at once instead of writing the same files.
-    The engine is loaded first: when that reruns this script under uv, the lock is taken
+    The engine is loaded first: when that reruns this script with another Python, the lock is taken
     by the process that transcribes, not by the one waiting for it."""
     fw = load_engine(argv, deadline)
     with _episode_lock(audio_url):
@@ -1391,7 +1386,7 @@ def _mark_gpu_failed():
 
 
 def prepare_local():
-    """Install faster-whisper and download the model now, so queue runs find them ready."""
+    """Check faster-whisper and download the model now, so queue runs find them ready."""
     deadline = local_deadline(time.monotonic(), PREPARE_BUDGET)
     fw = load_engine(["--prepare-local"], deadline)
     device = local_device()
@@ -1607,8 +1602,8 @@ def https_link(url):
 
 
 def local_deadline(started, budget=None):
-    """This round's deadline: the budget from the start, or the parent's under the uv rerun."""
-    passed = os.environ.get(DEADLINE_ENV) if os.environ.get(UV_RERUN_ENV) else None
+    """This round's deadline: the budget from the start, or the parent's in a rerun."""
+    passed = os.environ.get(DEADLINE_ENV) if os.environ.get(RERUN_ENV) else None
     if passed:
         try:
             return time.monotonic() + float(passed) - time.time()
@@ -1737,7 +1732,7 @@ def main(argv=None):
     ap.add_argument(
         "--prepare-local",
         action="store_true",
-        help="install faster-whisper and download the local speech model now",
+        help="check faster-whisper and download the local speech model now",
     )
     ap.add_argument(
         "--no-model-download",

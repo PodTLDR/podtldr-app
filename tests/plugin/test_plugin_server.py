@@ -129,6 +129,6 @@ def test_no_sharing_or_reuse_left():
         f"{doc.relative_to(ROOT)}:{n}: {line.strip()}"
         for doc in DOCS
         for n, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1)
-        if DROPPED.search(line)
+        if "vendor" not in doc.parts and DROPPED.search(line)
     ]
     assert not hits, "\n".join(hits)

@@ -1,4 +1,4 @@
-"""What the plugin directory listing needs: an icon, a privacy policy, and pinned installs."""
+"""What the plugin directory listing needs: an icon, a privacy policy, and no installs."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ PLUGIN = ROOT / "plugins" / "pod-tldr"
 MANIFEST = PLUGIN / ".claude-plugin" / "plugin.json"
 ICON = PLUGIN / ".claude-plugin" / "icon.png"
 SCRIPT = PLUGIN / "skills" / "summarize" / "scripts" / "fetch_transcript.py"
-SKILL = PLUGIN / "skills" / "summarize" / "SKILL.md"
+AUDIO = SCRIPT.with_name("fetch_audio_transcript.py")
 README = PLUGIN / "README.md"
 
 
@@ -32,48 +32,29 @@ def test_manifest_links_the_privacy_policy():
     )
 
 
-def test_transcript_api_is_pinned_the_same_everywhere():
-    header = re.search(r"# dependencies = \[(.*)\]", SCRIPT.read_text()).group(1)
-    pins = re.findall(r'"youtube-transcript-api==([\d.]+)"', header)
-    assert len(pins) == 1, "pin youtube-transcript-api to one exact version"
-    pin = pins[0]
-    for path in (SCRIPT, SKILL, README):
-        installs = re.findall(
-            r"pip install[^\n`\"]*youtube-transcript-api((?:==[\d.]*\d)?)",
-            path.read_text(),
-        )
-        assert installs, f"{path.name} has no pip install line"
-        assert all(i == "==" + pin for i in installs), (path.name, installs)
+# The directory refuses a plugin that downloads code and runs it (RUNTIME_FETCH_EXEC).
+INSTALLS = re.compile(
+    r"\b(uvx|npx|bunx|pipx|uv (run|pip|tool)|pip3? install|(brew|apt|apt-get) install)\b"
+    r"|^# /// script|curl[^\n]*\|\s*(ba)?sh\b"
+    r"""|["'](uv|uvx|pip|npx)["']""",
+    re.M,
+)
 
 
-AUDIO = PLUGIN / "skills" / "summarize" / "scripts" / "fetch_audio_transcript.py"
+def test_the_plugin_installs_nothing():
+    files = [p for p in PLUGIN.rglob("*") if p.suffix in (".py", ".md", ".json")]
+    assert SCRIPT in files and AUDIO in files
+    for path in files:
+        found = INSTALLS.search(path.read_text(encoding="utf-8"))
+        assert not found, (str(path.relative_to(PLUGIN)), found.group(0))
 
 
-def header_dependencies(path: Path) -> list[str]:
-    block = re.search(r"^# /// script\n(.*?)^# ///$", path.read_text(), re.M | re.S)
-    toml = "\n".join(line[2:] for line in block.group(1).splitlines())
-    deps = re.search(r"^dependencies = \[(.*?)\]", toml, re.M | re.S).group(1)
-    return re.findall(r'"([^"]+)"', deps)
-
-
-def test_every_script_dependency_is_pinned_exactly():
-    for path in (SCRIPT, AUDIO):
-        deps = header_dependencies(path)
-        assert deps, path.name
-        for dep in deps:
-            assert re.match(r"^[\w.-]+==[\w.]+(;.+)?$", dep), (path.name, dep)
-
-
-def test_av_install_hint_matches_the_header():
+def test_the_readme_names_the_tested_faster_whisper_and_pyav():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("fat_pins", AUDIO)
     fat = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fat)
-    header = {
-        d.split("==")[1].split(";")[0]
-        for d in header_dependencies(AUDIO)
-        if d.startswith("av==")
-    }
-    assert header == {*fat.AV_PINS.values(), "18.1.1"}
-    assert fat.AV_PIN in fat.LOCAL_DEPS
+    needs = re.search(r"- \*\*Needs faster-whisper.*", README.read_text()).group(0)
+    for version in (fat.LOCAL_VERSION, "18.1.1", *fat.AV_PINS.values()):
+        assert version in needs

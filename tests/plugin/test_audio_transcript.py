@@ -105,7 +105,8 @@ def isolated(monkeypatch, tmp_path):
         "POD_TLDR_STT",
         "POD_TLDR_LOCAL_MODEL",
         "POD_TLDR_LOCAL_DEVICE",
-        fat.UV_RERUN_ENV,
+        "POD_TLDR_LOCAL_PYTHON",
+        fat.RERUN_ENV,
         fat.DEADLINE_ENV,
         "CLAUDE_CODE_REMOTE",
     ):
@@ -1124,9 +1125,9 @@ def test_feed_languages_whisper_does_not_know_are_detected(
     assert calls["transcribe"][0][1]["language"] == passed
 
 
-def test_the_uv_rerun_keeps_the_rounds_deadline(net, capsys, monkeypatch):
+def test_the_rerun_keeps_the_rounds_deadline(net, capsys, monkeypatch):
     calls = fake_engine(monkeypatch, SPOKEN)
-    monkeypatch.setenv(fat.UV_RERUN_ENV, "1")
+    monkeypatch.setenv(fat.RERUN_ENV, "1")
     monkeypatch.setenv(
         fat.DEADLINE_ENV, f"{time.time() - 1:.3f}"
     )  # the parent used it up
@@ -1135,8 +1136,8 @@ def test_the_uv_rerun_keeps_the_rounds_deadline(net, capsys, monkeypatch):
     code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
     assert code == 5 and "ran out of time" in err
     assert calls["transcribe"] == []
-    # Outside a uv rerun the variable is ignored.
-    monkeypatch.delenv(fat.UV_RERUN_ENV)
+    # Outside a rerun the variable is ignored.
+    monkeypatch.delenv(fat.RERUN_ENV)
     code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
     assert code in (0, None), err
 
@@ -1146,19 +1147,42 @@ def no_engine(monkeypatch):
     monkeypatch.setitem(sys.modules, "faster_whisper", None)
 
 
-def test_missing_faster_whisper_without_uv_is_a_clear_failure(net, capsys, monkeypatch):
+def set_local_python(monkeypatch, tmp_path):
+    """POD_TLDR_LOCAL_PYTHON names a file that stands in for the user's own Python."""
+    python = tmp_path / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    python.chmod(0o755)
+    monkeypatch.setenv("POD_TLDR_LOCAL_PYTHON", str(python))
+    return str(python)
+
+
+def test_missing_faster_whisper_is_a_clear_failure(net, capsys, monkeypatch):
     no_engine(monkeypatch)
-    monkeypatch.setattr(fat, "find_uv", lambda: None)
+    monkeypatch.setattr(
+        fat.subprocess, "call", lambda *a, **k: pytest.fail("must run nothing")
+    )
     net(audio_routes()[1])
     code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
     assert code == 4
-    assert "needs the faster-whisper package" in err
-    assert "https://docs.astral.sh/uv/" in err and fat.LOCAL_PIN in err
+    assert "needs the faster-whisper package, which is not installed" in err
+    assert "POD_TLDR_LOCAL_PYTHON=" in err and fat.LOCAL_PIN in err
 
 
-def test_missing_faster_whisper_reruns_under_uv(net, capsys, monkeypatch):
+@pytest.mark.parametrize("value", ["/nowhere/python", "python3"])
+def test_a_wrong_local_python_is_a_clear_failure(net, capsys, monkeypatch, value):
     no_engine(monkeypatch)
-    monkeypatch.setattr(fat, "find_uv", lambda: "/opt/uv")
+    monkeypatch.setenv("POD_TLDR_LOCAL_PYTHON", value)
+    net(audio_routes()[1])
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code == 4 and "not the full path of a Python" in err
+
+
+def test_missing_faster_whisper_reruns_with_the_users_python(
+    net, capsys, monkeypatch, tmp_path
+):
+    no_engine(monkeypatch)
+    python = set_local_python(monkeypatch, tmp_path)
     seen = {}
 
     def fake_call(cmd, env):
@@ -1170,9 +1194,9 @@ def test_missing_faster_whisper_reruns_under_uv(net, capsys, monkeypatch):
     monkeypatch.setenv("POD_TLDR_STT", "local")
     code, _, _ = run([FEED_URL + "#guid=ep-1", "--lang", "en-us"], capsys)
     assert code == 0
-    assert seen["cmd"][:4] == ["/opt/uv", "run", "--quiet", "--script"]
-    assert seen["cmd"][4].endswith("fetch_audio_transcript.py")
-    assert seen["cmd"][5:] == [
+    assert seen["cmd"][0] == python
+    assert seen["cmd"][1].endswith("fetch_audio_transcript.py")
+    assert seen["cmd"][2:] == [
         FEED_URL + "#guid=ep-1",
         "--stt",
         "local",
@@ -1181,16 +1205,16 @@ def test_missing_faster_whisper_reruns_under_uv(net, capsys, monkeypatch):
         "--lang",
         "en-us",
     ]
-    assert seen["env"][fat.UV_RERUN_ENV] == "1"
+    assert seen["env"][fat.RERUN_ENV] == "1"
     # The child gets what is left of this round, not a fresh budget.
     left = float(seen["env"][fat.DEADLINE_ENV]) - time.time()
     assert fat.LOCAL_BUDGET - 30 < left <= fat.LOCAL_BUDGET + 1
 
 
-# The uv child, as a real second process: faster-whisper "loads" there (a stand-in
+# The rerun, as a real second process: faster-whisper "loads" there (a stand-in
 # module), and it goes through transcribe_local, lock included, to the transcript an
 # earlier run finished. Its argv: this scripts folder and the audio link.
-UV_CHILD = """
+RERUN_CHILD = """
 import sys, time, types
 sys.modules["faster_whisper"] = types.ModuleType("faster_whisper")
 sys.path.insert(0, sys.argv[1])
@@ -1200,13 +1224,13 @@ print(segs, lang, detail)
 """
 
 
-def test_the_uv_child_gets_the_episode_lock(net, capsys, monkeypatch):
-    # Regression: the parent took the episode's lock and then reran under uv, so the
-    # child found it held and every local run through uv failed with exit 1.
+def test_the_rerun_gets_the_episode_lock(net, capsys, monkeypatch, tmp_path):
+    # Regression: the parent took the episode's lock and then reran, so the child
+    # found it held and every rerun failed with exit 1.
     import subprocess
 
     no_engine(monkeypatch)
-    monkeypatch.setattr(fat, "find_uv", lambda: "/opt/uv")
+    python = set_local_python(monkeypatch, tmp_path)
     monkeypatch.setenv("POD_TLDR_LOCAL_DEVICE", "cpu")
     audio = "https://cdn.example.com/ep1.mp3"
     key = fat.hashlib.sha256(audio.encode()).hexdigest()[:16]
@@ -1218,9 +1242,9 @@ def test_the_uv_child_gets_the_episode_lock(net, capsys, monkeypatch):
     child = {}
 
     def real_child(cmd, env):
-        assert cmd[:4] == ["/opt/uv", "run", "--quiet", "--script"]
+        assert cmd[0] == python
         done = subprocess.run(
-            [sys.executable, "-c", UV_CHILD, str(SCRIPTS), audio],
+            [sys.executable, "-c", RERUN_CHILD, str(SCRIPTS), audio],
             env=env,
             capture_output=True,
             text=True,
@@ -1240,24 +1264,26 @@ def test_the_uv_child_gets_the_episode_lock(net, capsys, monkeypatch):
         pass
 
 
-def test_a_failed_uv_install_is_a_clear_failure(net, capsys, monkeypatch):
+def test_a_local_python_that_fails_is_a_clear_failure(
+    net, capsys, monkeypatch, tmp_path
+):
     no_engine(monkeypatch)
-    monkeypatch.setattr(fat, "find_uv", lambda: "/opt/uv")
+    set_local_python(monkeypatch, tmp_path)
     monkeypatch.setattr(fat.subprocess, "call", lambda cmd, env: 2)
     net(audio_routes()[1])
     code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
-    assert code == 4 and "uv could not install it" in err
+    assert code == 4 and "stopped with exit code 2" in err
 
 
-def test_under_uv_a_missing_faster_whisper_does_not_loop(net, capsys, monkeypatch):
+def test_in_a_rerun_a_missing_faster_whisper_does_not_loop(net, capsys, monkeypatch):
     no_engine(monkeypatch)
-    monkeypatch.setenv(fat.UV_RERUN_ENV, "1")
+    monkeypatch.setenv(fat.RERUN_ENV, "1")
     monkeypatch.setattr(
         fat.subprocess, "call", lambda *a, **k: pytest.fail("must not rerun")
     )
     net(audio_routes()[1])
     code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
-    assert code == 4 and "does not load" in err
+    assert code == 4 and "cannot load it" in err
 
 
 def test_no_key_message_mentions_local(net, capsys):
@@ -1279,8 +1305,10 @@ def prepare(capsys):
 
 def test_check_reports_local_and_whether_the_model_is_there(monkeypatch, capsys):
     monkeypatch.setenv("POD_TLDR_STT", "local")
-    assert "stt: local (model not downloaded)" in check_output(capsys)
+    no_engine(monkeypatch)
+    assert "stt: local (faster-whisper not installed)" in check_output(capsys)
     fake_engine(monkeypatch, SPOKEN)
+    assert "stt: local (model not downloaded)" in check_output(capsys)
     code, out, err = prepare(capsys)
     assert code in (0, None), err
     assert "Local speech-to-text is ready: small on the CPU." in out
@@ -1338,23 +1366,22 @@ def test_prepare_local_falls_back_to_the_cpu_and_remembers(monkeypatch, capsys):
     assert fat.local_device() == "cpu"
 
 
-def test_prepare_local_without_faster_whisper_or_uv(monkeypatch, capsys):
+def test_prepare_local_without_faster_whisper(monkeypatch, capsys):
     no_engine(monkeypatch)
-    monkeypatch.setattr(fat, "find_uv", lambda: None)
     code, _, err = prepare(capsys)
     assert code == 4 and "needs the faster-whisper package" in err
 
 
-def test_prepare_local_reruns_under_uv(monkeypatch, capsys):
+def test_prepare_local_reruns_with_the_users_python(monkeypatch, capsys, tmp_path):
     no_engine(monkeypatch)
-    monkeypatch.setattr(fat, "find_uv", lambda: "/opt/uv")
+    set_local_python(monkeypatch, tmp_path)
     seen = {}
     monkeypatch.setattr(
         fat.subprocess, "call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0
     )
     code, _, _ = prepare(capsys)
     assert code == 0
-    assert seen["cmd"][5:] == ["--prepare-local"]
+    assert seen["cmd"][2:] == ["--prepare-local"]
     left = float(seen["env"][fat.DEADLINE_ENV]) - time.time()
     assert fat.PREPARE_BUDGET - 30 < left <= fat.PREPARE_BUDGET + 1
 
@@ -1405,20 +1432,21 @@ def test_a_folder_named_like_the_model_is_not_taken_for_it(
     assert model_path(calls) == "small" and os.path.isabs(calls["models"][0][0])
 
 
-def test_another_faster_whisper_version_reruns_under_uv(net, capsys, monkeypatch):
+def test_another_faster_whisper_version_reruns_with_the_users_python(
+    net, capsys, monkeypatch, tmp_path
+):
     fake_engine(monkeypatch, SPOKEN)
     sys.modules["faster_whisper"].__version__ = "1.0.3"
-    monkeypatch.setattr(fat, "find_uv", lambda: "/opt/uv")
+    python = set_local_python(monkeypatch, tmp_path)
     seen = {}
     monkeypatch.setattr(
         fat.subprocess, "call", lambda cmd, env: seen.update(cmd=cmd) or 0
     )
     net(audio_routes()[1])
     code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
-    assert code == 0 and seen["cmd"][1:4] == ["run", "--quiet", "--script"]
-    assert "another version" in err
-    # Without uv it says so and goes on with what is there.
-    monkeypatch.setattr(fat, "find_uv", lambda: None)
+    assert code == 0 and seen["cmd"][0] == python
+    # Without one it says so and goes on with what is there.
+    monkeypatch.delenv("POD_TLDR_LOCAL_PYTHON")
     code, out, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
     assert code in (0, None) and "not the tested version" in err
 

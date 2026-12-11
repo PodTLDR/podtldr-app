@@ -6,8 +6,8 @@ Paste a YouTube URL or a podcast episode and get a bottom line, ranked key ideas
 
 **Runs on your computer**
 
-- **The transcript scripts** (`skills/summarize/scripts/fetch_transcript.py`, and `fetch_audio_transcript.py` for podcasts), when you summarize or run the queue in Claude Code. If `youtube-transcript-api` is missing and `uv` is on your PATH, the script reruns itself with `uv run --script`, which downloads `youtube-transcript-api==1.2.6` from PyPI into uv's cache.
-- **Local speech-to-text**, only if you turn it on (`--stt local` or `POD_TLDR_STT=local`). `fetch_audio_transcript.py` reruns itself with `uv run --script`, which downloads `faster-whisper==1.2.1` and `av==18.1.1` (`av==17.1.0` on Python 3.10, `av==15.1.0` on 3.9) from PyPI into uv's cache, and transcribes the audio on your computer. It keeps its progress in `~/.cache/pod-tldr/stt/`.
+- **The transcript scripts** (`skills/summarize/scripts/fetch_transcript.py`, and `fetch_audio_transcript.py` for podcasts), when you summarize or run the queue in Claude Code. They install nothing: the library that reads YouTube captions, [youtube-transcript-api](https://github.com/jdepoix/youtube-transcript-api) 1.2.6 (MIT), is bundled as source in `skills/summarize/scripts/vendor/`. If it fails and `yt-dlp` is on your PATH, the script runs that.
+- **Local speech-to-text**, only if you turn it on (`--stt local` or `POD_TLDR_STT=local`). It uses the faster-whisper you installed yourself, through the Python you name in `POD_TLDR_LOCAL_PYTHON`, and transcribes the audio on your computer. It keeps its progress in `~/.cache/pod-tldr/stt/`.
 - **The queue watcher** (`watcher/pod_tldr_watch.py`), only if you turn it on in `/library-setup`. It installs a timer that runs every 2 minutes: a systemd user timer (`~/.config/systemd/user/pod-tldr-watch.timer`) on Linux, a LaunchAgent (`~/Library/LaunchAgents/app.podtldr.watch.plist`) on macOS, or a crontab line it prints for you to add. When links are waiting, the timer starts a headless `claude -p "/pod-tldr:run-queue"` run. Its `--allowedTools` lets it use, without asking, only the transcript script, the plugin's files, `~/.cache/pod-tldr/transcripts/` and the four queue tools; anything your own Claude Code settings already allow is allowed there too. It changes no Claude Code settings. Remove it with `/library-setup` or `python3 ~/.local/state/pod-tldr/pod_tldr_watch.py uninstall`.
 - **A fixed schedule instead of the watcher**, only if you choose it in `/library-setup` (for example on Windows). Claude either creates a scheduled task in the Claude desktop app that runs `/run-queue`, or gives you a crontab line to add yourself that runs the same headless `claude -p "/pod-tldr:run-queue"` with the same `--allowedTools`. Each run is a full Claude session even when the queue is empty. Remove it in the desktop app's scheduled tasks, or delete the crontab line.
 
@@ -51,11 +51,7 @@ A plugin installed this way stays on this computer, and so does its sign-in: you
 
 ### Transcripts
 
-Summarizing a video fetches its transcript on your own computer, because YouTube blocks cloud servers. So `/summarize` and `/run-queue` run in Claude Code (in a terminal, or the desktop app's Code tab). Chat on the web or your phone can browse your library and queue links on the library page. Fetching needs one of these:
-
-- [`uv`](https://docs.astral.sh/uv/) on your PATH (recommended). The script then installs `youtube-transcript-api` by itself on its first run.
-- `youtube-transcript-api` importable by `python3`: `python3 -m pip install --user youtube-transcript-api==1.2.6`. Some systems block this install; use uv there.
-- `yt-dlp` on your PATH, as a fallback.
+Summarizing a video fetches its transcript on your own computer, because YouTube blocks cloud servers. So `/summarize` and `/run-queue` run in Claude Code (in a terminal, or the desktop app's Code tab). Chat on the web or your phone can browse your library and queue links on the library page. Fetching needs only Python 3.9 or later; there is nothing to install. If you have `yt-dlp` on your PATH, it is the fallback.
 
 ### Podcasts
 
@@ -76,7 +72,7 @@ chmod 600 ~/.config/pod-tldr/keys.env
 
 Or export `GROQ_API_KEY` / `DASHSCOPE_API_KEY` in the shell that runs Claude Code. `POD_TLDR_KEYS_FILE` points at another file. Outside mainland China, set `DASHSCOPE_BASE_URL=https://dashscope-intl.aliyuncs.com/api/v1` if your key is for the international region. Without a key, an episode with no feed transcript fails with a message saying which key to add.
 
-**Local speech-to-text, no key.** Put `POD_TLDR_STT=local` in the same file (or pass `--stt local` once) and the script runs [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on your computer. `/library-setup` asks whether you want a key or local when `keys.env` has no key, and for local it does both steps below. By hand:
+**Local speech-to-text, no key.** Put `POD_TLDR_STT=local` in the same file (or pass `--stt local` once) and the script runs [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on your computer. `/library-setup` asks whether you want a key or local when `keys.env` has no key, and for local it adds the setting and runs the last step below. By hand, first install faster-whisper (see the first point below), then:
 
 ```bash
 mkdir -p ~/.config/pod-tldr
@@ -84,9 +80,9 @@ printf 'POD_TLDR_STT=local\n' >> ~/.config/pod-tldr/keys.env
 chmod 600 ~/.config/pod-tldr/keys.env
 ```
 
-Then run `python3 <plugin folder>/skills/summarize/scripts/fetch_transcript.py --prepare-local`. It installs faster-whisper, downloads the speech model, checks that it loads, and prints the device and model it will use. It stops after 9 minutes; if the download isn't finished by then, run it again and it carries on. Queue runs don't download the model themselves: until it is there, they fail podcast episodes that need speech-to-text with a message to run `/library-setup`. `/summarize` in a session you're watching downloads it on first use.
+Then run `python3 <plugin folder>/skills/summarize/scripts/fetch_transcript.py --prepare-local`. It finds faster-whisper, downloads the speech model, checks that it loads, and prints the device and model it will use. It stops after 9 minutes; if the download isn't finished by then, run it again and it carries on. Queue runs don't download the model themselves: until it is there, they fail podcast episodes that need speech-to-text with a message to run `/library-setup`. `/summarize` in a session you're watching downloads it on first use.
 
-- **Needs [`uv`](https://docs.astral.sh/uv/).** The script reruns itself with `uv run`, which installs `faster-whisper` 1.2.1 (about 150 MB with its libraries) on the first run. Without uv: `python3 -m pip install --user faster-whisper==1.2.1 av==18.1.1` (on Python 3.10 use `av==17.1.0`, on 3.9 `av==15.1.0`). ffmpeg is not needed.
+- **Needs faster-whisper, which you install.** Make a [Python virtual environment](https://docs.python.org/3/library/venv.html) and install [faster-whisper](https://github.com/SYSTRAN/faster-whisper#installation) 1.2.1 and [PyAV](https://pypi.org/project/av/) 18.1.1 in it (PyAV 17.1.0 on Python 3.10, 15.1.0 on 3.9; PyAV 19 does not work with it). Then add `POD_TLDR_LOCAL_PYTHON=` and the full path of that environment's `python` to `keys.env`. It takes about 150 MB. If the `python3` that runs the script already has faster-whisper, you don't need the setting. ffmpeg is not needed.
 - **Downloads a model once**, into the Hugging Face cache (`~/.cache/huggingface`): `small` (about 0.5 GB) on the CPU, or `large-v3-turbo` (about 1.6 GB) on an NVIDIA GPU whose CUDA 12 and cuDNN 9 libraries are installed. `POD_TLDR_LOCAL_MODEL` picks another (`base` is faster and rougher, `medium` slower and better); `POD_TLDR_LOCAL_DEVICE=cpu` skips the GPU.
 - **Speed.** On a 6-core laptop CPU, `small` hears about 7 minutes of audio per minute: a 1-hour episode takes about 9 minutes, plus loading the model. Older or smaller CPUs are slower; a GPU is much faster. Groq does the same hour in well under a minute. The script prints its progress while it works.
 - **Long episodes run in rounds.** One run of the script stops after 8 minutes (`POD_TLDR_LOCAL_STT_TIMEOUT`, 480 seconds), so it fits in one Claude Code shell command. It keeps the audio and what it has heard so far under `~/.cache/pod-tldr/stt/`, exits with code 5, and the skill runs the same command again (up to 5 runs), which carries on where it stopped. A finished transcript stays there for 3 days (the audio is removed), so if a run stops before it saves the summary, the next one doesn't transcribe the episode again. Only one run at a time works on an episode: a second one (say, `/summarize` while the watcher is on the same link) stops at once and says so. The queue holds a podcast for an hour (instead of 15 minutes) when local is set, a queue run does at most one podcast episode, and the watcher gives a run 55 minutes instead of 30. A watcher installed before this change needs reinstalling (`/library-setup`, then Reinstall) to get the longer limit.
@@ -95,7 +91,7 @@ Then run `python3 <plugin folder>/skills/summarize/scripts/fetch_transcript.py -
 
 **Long episodes.** Groq takes files up to 25 MB, about 25 minutes of typical podcast audio. A bigger file is cut with [ffmpeg](https://ffmpeg.org/) into 20-minute mono 16 kHz MP3 chunks (about 5 MB each); each chunk is transcribed on its own and its timestamps are shifted by the chunk's start, so the lines read as one transcript. A word on a chunk boundary may be split. Without ffmpeg, a file over the limit fails with a message to install it. `fun-asr` reads the audio from its public link itself (files up to 2 GB / 12 hours), so nothing is downloaded or split for Chinese episodes. Speech-to-text stops after 13 minutes so a queue run's 15-minute claim does not run out.
 
-Settings, all optional: `POD_TLDR_CHUNK_SECONDS` (1200), `POD_TLDR_GROQ_MAX_MB` (24; raise it on a paid Groq tier), `POD_TLDR_MAX_AUDIO_MB` (1024), `POD_TLDR_STT_TIMEOUT` (780 seconds), `POD_TLDR_GROQ_MODEL`, `POD_TLDR_DASHSCOPE_MODEL`, `POD_TLDR_STT` (`groq`, `dashscope` or `local`: always use that one), `POD_TLDR_LOCAL_MODEL`, `POD_TLDR_LOCAL_DEVICE`, `POD_TLDR_LOCAL_STT_TIMEOUT` (480 seconds). The script reads feeds, transcripts and audio from public hosts only; `POD_TLDR_ALLOW_PRIVATE=1` allows a feed on your own network.
+Settings, all optional: `POD_TLDR_CHUNK_SECONDS` (1200), `POD_TLDR_GROQ_MAX_MB` (24; raise it on a paid Groq tier), `POD_TLDR_MAX_AUDIO_MB` (1024), `POD_TLDR_STT_TIMEOUT` (780 seconds), `POD_TLDR_GROQ_MODEL`, `POD_TLDR_DASHSCOPE_MODEL`, `POD_TLDR_STT` (`groq`, `dashscope` or `local`: always use that one), `POD_TLDR_LOCAL_PYTHON`, `POD_TLDR_LOCAL_MODEL`, `POD_TLDR_LOCAL_DEVICE`, `POD_TLDR_LOCAL_STT_TIMEOUT` (480 seconds). The script reads feeds, transcripts and audio from public hosts only; `POD_TLDR_ALLOW_PRIVATE=1` allows a feed on your own network.
 
 ## Set up
 
@@ -116,6 +112,13 @@ The watcher only runs while your computer is on and you are signed in; links wai
 ### Summarize now
 
 With the library page open beside a Claude Code session (for example in the Claude desktop app), the queue's **Summarize now** button asks that session to run `/run-queue` right away. claude.ai asks you to confirm first. The button only shows while links are waiting and a Claude conversation is open beside the page. If that conversation is a claude.ai chat rather than Claude Code on your computer, `/run-queue` claims nothing and tells you where to run it, since transcripts can't be fetched there.
+
+### Upgrading to 0.8.0
+
+The plugin no longer installs anything from PyPI, and no longer uses `uv`.
+
+- **YouTube and podcasts with a key:** nothing to do.
+- **Local speech-to-text:** if you used it through `uv`, it stops until you install faster-whisper yourself and set `POD_TLDR_LOCAL_PYTHON`, as the first point under "Local speech-to-text" says. The speech model you downloaded is still used.
 
 ### Upgrading to 0.7.1
 

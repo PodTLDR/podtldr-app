@@ -270,14 +270,15 @@ their values:
 
 - A key is there, or the check printed `stt: groq`, `stt: dashscope` or
   plain `stt: local`: it is set up. Go to step 6.
-- The check printed `stt: local (model not downloaded)`: the user chose
-  local before, but the speech model is not here yet. Do "Prepare local"
-  below.
+- The check printed `stt: local (model not downloaded)` or
+  `stt: local (faster-whisper not installed)`: the user chose local before,
+  but it is not ready. Do "Prepare local" below.
 - Otherwise ask: "Podcast episodes without a transcript need speech-to-text.
   Use a speech-to-text key (fast, in the cloud; Groq for English, DashScope
   for Chinese) or Whisper on this computer (free and private, but slower:
-  about 10 minutes for a 1-hour episode on a laptop CPU, and a one-time
-  download of about 0.5 GB, or 1.6 GB with an NVIDIA GPU)?"
+  about 10 minutes for a 1-hour episode on a laptop CPU, a one-time
+  download of about 0.5 GB, or 1.6 GB with an NVIDIA GPU, and you install
+  faster-whisper yourself first)?"
   - Key: say the user adds `GROQ_API_KEY=…` (or `DASHSCOPE_API_KEY=…`) to
     `~/.config/pod-tldr/keys.env` themselves and runs `chmod 600` on it, as
     the plugin README's podcast section says. Never ask them to paste a key
@@ -290,7 +291,7 @@ their values:
 Local stays a choice the user makes here; never add `POD_TLDR_STT=local`
 without asking.
 
-**Prepare local.** Say that it now installs faster-whisper and downloads the
+**Prepare local.** Say that it now checks faster-whisper and downloads the
 speech model (the size above) and may take a few minutes. Run, with the Bash
 tool's longest timeout (600000 ms):
 `python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" --prepare-local`.
@@ -300,8 +301,10 @@ tool's longest timeout (600000 ms):
   in all. If it is still not done, say that the download continues the next
   time `/library-setup` runs, and that until then queue runs fail podcast
   episodes that need speech-to-text.
-- `4`: faster-whisper could not be installed. Say the user installs `uv`
-  (https://docs.astral.sh/uv/) and runs `/library-setup` again.
+- `4`: faster-whisper is not set up. The plugin does not install it. Show the
+  script's message, which names the versions and the `POD_TLDR_LOCAL_PYTHON`
+  line to add to `keys.env`; point to "Local speech-to-text" in the plugin's
+  README; and say to run `/library-setup` again after that.
 - Anything else: report its message in one line.
 
 ## 6. Reply
