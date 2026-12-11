@@ -11,15 +11,15 @@ Usage: fetch_transcript.py <url-or-id> [--lang en,es] [--max-chars N]
 
 Any other link (a podcast episode, <feed URL>#guid=<guid>, an episode's audio
 file, or a feed URL to list) is handed to fetch_audio_transcript.py next to
-this file, so one command serves every platform. --lang, --stt and
+this file, so one command serves every platform. --lang and
 --no-model-download pass through, and --prepare-local (install local
 speech-to-text and download its model now) goes to that script too.
 
 --check only says whether this machine can fetch transcripts: it exits 3 in a
 Claude Code cloud session (CLAUDE_CODE_REMOTE is set), where YouTube blocks
 the requests, and 0 otherwise. It fetches nothing. It also prints
-`stt: <provider>` when POD_TLDR_STT chooses podcasts' speech-to-text, and
-`stt: local (model not downloaded)` when local speech-to-text has no model yet.
+whether podcasts' speech-to-text is set up here: `stt: local`, `stt: local
+(model not downloaded)` or `stt: not set up`.
 
 Long transcripts are written to ~/.cache/pod-tldr/transcripts/, one fixed
 place, so a headless run can be allowed to read exactly that folder.
@@ -44,7 +44,9 @@ import urllib.parse
 import urllib.request
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
-UV_RERUN_ENV = "YT_SUMMARY_UV_RERUN"
+# Programs this script starts (uv and what it installs) do not need the user's keys.
+# uv's own variables stay: a private package index may need its password.
+SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
 NO_BACKEND_MSG = (
     "error: no transcript backend installed. Do one of these, then retry:\n"
     "  - install uv (https://docs.astral.sh/uv/); the script then installs "
@@ -140,10 +142,19 @@ def fetch_page_facts(vid: str) -> dict:
     return facts
 
 
+def child_env() -> dict:
+    """This process's environment without variables whose names look like credentials."""
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if k.startswith("UV_") or not SECRET_NAME.search(k)
+    }
+
+
 def rerun_with_uv_if_needed() -> None:
     """Rerun this script under `uv run --script` if youtube-transcript-api is
     missing and uv is available. Returns only if no rerun happens."""
-    if os.environ.get(UV_RERUN_ENV):
+    if os.environ.get("YT_SUMMARY_UV_RERUN"):
         return  # already running under uv: do not loop
     try:
         import youtube_transcript_api  # noqa: F401
@@ -154,7 +165,7 @@ def rerun_with_uv_if_needed() -> None:
     uv = shutil.which("uv")
     if not uv:
         return
-    env = dict(os.environ, **{UV_RERUN_ENV: "1"})
+    env = dict(child_env(), YT_SUMMARY_UV_RERUN="1")
     cmd = [uv, "run", "--quiet", "--script", os.path.abspath(__file__), *sys.argv[1:]]
     sys.exit(subprocess.call(cmd, env=env))
 
@@ -206,7 +217,7 @@ def via_ytdlp(vid: str, langs: list[str]):
             "--no-warnings",
             f"https://www.youtube.com/watch?v={vid}",
         ]
-        subprocess.run(cmd, check=True, capture_output=True, text=True)
+        subprocess.run(cmd, check=True, capture_output=True, text=True, env=child_env())
         files = sorted(f for f in os.listdir(d) if f.endswith(".json3"))
         if not files:
             raise RuntimeError("no captions available for this video")
@@ -256,16 +267,16 @@ def check():
         )
         sys.exit(3)
     print(f"local: python {sys.version.split()[0]}")
-    # Which speech-to-text podcasts get by default, when one is chosen (POD_TLDR_STT).
-    # run-queue holds podcast claims longer when it is `local`.
+    # run-queue holds podcast claims longer when speech-to-text is set up.
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from fetch_audio_transcript import local_model_ready, stt_preference
+    from fetch_audio_transcript import local_chosen, local_model_ready
 
-    pref = stt_preference()
-    if pref == "local" and not local_model_ready():
+    if not local_chosen():
+        print("stt: not set up")
+    elif local_model_ready():
+        print("stt: local")
+    else:
         print("stt: local (model not downloaded)")
-    elif pref:
-        print(f"stt: {pref}")
     sys.exit(0)
 
 
@@ -288,12 +299,6 @@ def main():
     ap.add_argument("video")
     ap.add_argument("--lang", default=None, help="preferred languages, default en")
     ap.add_argument(
-        "--stt",
-        choices=("auto", "groq", "dashscope", "local"),
-        default="auto",
-        help="podcasts only: which speech-to-text service to use",
-    )
-    ap.add_argument(
         "--no-model-download",
         action="store_true",
         help="podcasts only: fail instead of downloading the local speech model",
@@ -311,7 +316,7 @@ def main():
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import fetch_audio_transcript
 
-        args = [a.video, "--max-chars", str(a.max_chars), "--stt", a.stt]
+        args = [a.video, "--max-chars", str(a.max_chars)]
         if a.no_model_download:
             args.append("--no-model-download")
         if a.lang:

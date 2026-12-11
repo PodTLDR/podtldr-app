@@ -57,7 +57,7 @@ from typing import Any
 DEFAULT_SERVER = "https://mcp.podtldr.app"
 DEFAULT_INTERVAL = 120
 RUN_TIMEOUT = 30 * 60
-# With local speech-to-text (POD_TLDR_STT=local) a run may need 5 rounds of 8
+# With local speech-to-text set up, a run may need 5 rounds of 8
 # minutes and a summary; this lets it end with save_summary or fail_job inside
 # the 1-hour claim instead of being stopped half way.
 LOCAL_RUN_TIMEOUT = 55 * 60
@@ -120,17 +120,19 @@ def _home() -> Path:
     return Path(os.environ.get("HOME") or Path.home())
 
 
-def _xdg(var: str, default: str) -> Path:
-    v = os.environ.get(var)
-    return Path(v) if v and os.path.isabs(v) else _home() / default
+def _config_home() -> Path:
+    v = os.environ.get("XDG_CONFIG_HOME")
+    return Path(v) if v and os.path.isabs(v) else _home() / ".config"
 
 
 def config_dir() -> Path:
-    return _xdg("XDG_CONFIG_HOME", ".config") / "pod-tldr"
+    return _config_home() / "pod-tldr"
 
 
 def state_dir() -> Path:
-    return _xdg("XDG_STATE_HOME", ".local/state") / "pod-tldr"
+    v = os.environ.get("XDG_STATE_HOME")
+    base = Path(v) if v and os.path.isabs(v) else _home() / ".local/state"
+    return base / "pod-tldr"
 
 
 def token_path() -> Path:
@@ -154,7 +156,7 @@ def installed_script() -> Path:
 
 
 def systemd_dir() -> Path:
-    return _xdg("XDG_CONFIG_HOME", ".config") / "systemd" / "user"
+    return _config_home() / "systemd" / "user"
 
 
 def launch_agent() -> Path:
@@ -338,29 +340,9 @@ def child_env(claude: str) -> dict:
     return env
 
 
-def keys_file() -> Path:
-    """The plugin's keys file, as the transcript script finds it."""
-    if os.environ.get("POD_TLDR_KEYS_FILE"):
-        return Path(os.path.expanduser(os.environ["POD_TLDR_KEYS_FILE"]))
-    return config_dir() / "keys.env"
-
-
 def local_stt() -> bool:
-    """True when POD_TLDR_STT=local, in the environment or the keys file."""
-    value = os.environ.get("POD_TLDR_STT", "").strip()
-    if not value:
-        try:
-            lines = keys_file().read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeDecodeError):
-            lines = []
-        for line in lines:
-            line = line.strip()
-            if line.startswith("export "):
-                line = line[len("export ") :]
-            k, sep, v = line.partition("=")
-            if sep and k.strip() == "POD_TLDR_STT":
-                value = v.strip().strip("'\"")
-    return value.lower() == "local"
+    """True once local speech-to-text is set up: --prepare-local leaves this file."""
+    return (_home() / ".cache" / "pod-tldr" / "local-stt.json").is_file()
 
 
 def run_timeout() -> int:

@@ -529,30 +529,15 @@ def load_watcher():
     return mod
 
 
-@pytest.mark.parametrize(
-    "keys, env_value, limit",
-    [
-        (None, None, 30),
-        ("GROQ_API_KEY=x\n", None, 30),
-        ("POD_TLDR_STT=local\n", None, 55),
-        ("export POD_TLDR_STT='local'\n", None, 55),
-        ("POD_TLDR_STT=groq\n", None, 30),
-        (None, "local", 55),
-    ],
-)
+@pytest.mark.parametrize("set_up, limit", [(False, 30), (True, 55)])
 def test_local_speech_to_text_gives_a_run_55_minutes(
-    tmp_path, monkeypatch, keys, env_value, limit
+    tmp_path, monkeypatch, set_up, limit
 ):
     w = load_watcher()
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    monkeypatch.delenv("POD_TLDR_KEYS_FILE", raising=False)
-    monkeypatch.delenv("POD_TLDR_STT", raising=False)
-    if env_value:
-        monkeypatch.setenv("POD_TLDR_STT", env_value)
-    if keys:
-        (tmp_path / ".config/pod-tldr").mkdir(parents=True)
-        (tmp_path / ".config/pod-tldr/keys.env").write_text(keys)
+    if set_up:  # what the transcript script's --prepare-local leaves
+        (tmp_path / ".cache/pod-tldr").mkdir(parents=True)
+        (tmp_path / ".cache/pod-tldr/local-stt.json").write_text("{}")
     assert w.run_timeout() == limit * 60
 
     # The run is started with that limit, and a run past it says how long it had.

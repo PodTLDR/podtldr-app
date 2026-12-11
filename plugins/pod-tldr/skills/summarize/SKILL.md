@@ -59,31 +59,24 @@ Pass either to the same script.
   its link, and exit with code 2. Show the list and ask which one; then run
   the script again with that episode's link.
 - The script uses the feed's own transcript when it has one (SRT, WebVTT or
-  JSON). Otherwise it runs speech-to-text with the user's own key: Groq
-  Whisper for English and most languages, Alibaba fun-asr for Chinese (chosen
-  from the feed's language; `--lang zh` forces it, useful for an audio link
-  that has no feed). This takes a minute or more for a long episode; say so
-  before running it.
-- **Local speech-to-text** (no key): when `POD_TLDR_STT=local` is set in
-  `~/.config/pod-tldr/keys.env`, or the user asks for it (`--stt local`), the
-  script runs Whisper on this computer. It is much slower than the cloud
-  (about 10 minutes for a 1-hour episode on a laptop CPU), and the first run
-  installs faster-whisper with `uv` and downloads a speech model (about
-  0.5 GB); say so before running it. Run podcast commands with the Bash tool's longest
+  JSON). Otherwise it runs Whisper on this computer, if the user has set that
+  up (`--lang zh` names the language, useful for an audio link that has no
+  feed). It is slow (about 10 minutes for a 1-hour episode on a laptop CPU);
+  say so before running it. Run podcast commands with the Bash tool's longest
   timeout (600000 ms).
-- **Exit code 5** means local speech-to-text is not finished: one run stops
+- **Exit code 5** means speech-to-text is not finished: one run stops
   after 8 minutes and keeps its progress. Run the same command again, as it
   is; it carries on where it stopped. Repeat up to 5 runs in all, then tell
   the user it is still going and that running `/summarize` again continues.
-- **Exit code 4** means no speech-to-text is set up. Show the script's
-  message: the user puts `GROQ_API_KEY=…` (or `DASHSCOPE_API_KEY=…`) in
-  `~/.config/pod-tldr/keys.env` and runs `chmod 600` on it, or exports the
-  variable; or, with no key, adds `POD_TLDR_STT=local` there. Never ask the
-  user to paste a key into the chat. If the message says faster-whisper is
-  missing, the user installs `uv` (https://docs.astral.sh/uv/). If it says the
-  speech model is not downloaded, say its size and run
+- **Exit code 4** means speech-to-text is not ready. If the message says
+  faster-whisper is missing, the user installs `uv`
+  (https://docs.astral.sh/uv/). Otherwise ask: "This episode has no
+  transcript, so it needs speech-to-text on this computer. Set it up now? It
+  is free and private, and downloads a speech model once (about 0.5 GB, or
+  1.6 GB with an NVIDIA GPU)." Only if they say yes, run
   `python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" --prepare-local`
-  (600000 ms timeout; exit 5 means run it again), then the episode again.
+  (600000 ms timeout; exit 5 means run it again), then the episode again. If
+  they say no, stop there.
 - The header says `Show`, `Show URL` and `Feed URL` instead of the channel
   lines, and `Transcript source` instead of `Captions`. With
   `Timestamps: none` (an untimed feed transcript) leave every `time` empty.

@@ -259,43 +259,35 @@ watcher's state, and prints the `token_id` it used. Call
 
 Skip this step when 4a found that this session is not on the user's computer.
 
-A podcast episode whose feed has no transcript is transcribed on this computer,
-with the user's own speech-to-text key or with Whisper running locally. Find
-out which is set up. Run
+This step is optional. A podcast episode whose feed has no transcript (most of
+them) can be transcribed on this computer with Whisper. YouTube videos don't
+need it. Run
 `python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" --check`
-(its `stt:` line, if any) and list the key names in the keys file, never
-their values:
-`grep -oE '^(GROQ_API_KEY|DASHSCOPE_API_KEY)=' ~/.config/pod-tldr/keys.env`
-(no output, or no such file, means no key).
+and act on its `stt:` line:
 
-- A key is there, or the check printed `stt: groq`, `stt: dashscope` or
-  plain `stt: local`: it is set up. Go to step 6.
-- The check printed `stt: local (model not downloaded)`: the user chose
-  local before, but the speech model is not here yet. Do "Prepare local"
-  below.
-- Otherwise ask: "Podcast episodes without a transcript need speech-to-text.
-  Use a speech-to-text key (fast, in the cloud; Groq for English, DashScope
-  for Chinese) or Whisper on this computer (free and private, but slower:
-  about 10 minutes for a 1-hour episode on a laptop CPU, and a one-time
-  download of about 0.5 GB, or 1.6 GB with an NVIDIA GPU)?"
-  - Key: say the user adds `GROQ_API_KEY=…` (or `DASHSCOPE_API_KEY=…`) to
-    `~/.config/pod-tldr/keys.env` themselves and runs `chmod 600` on it, as
-    the plugin README's podcast section says. Never ask them to paste a key
-    into the chat.
-  - Local: add the setting, then do "Prepare local":
-    `mkdir -p ~/.config/pod-tldr && printf 'POD_TLDR_STT=local\n' >> ~/.config/pod-tldr/keys.env && chmod 600 ~/.config/pod-tldr/keys.env`.
-  - Neither: go on. Such episodes then fail with a message saying what to set
-    up, and `/library-setup` can be run again later.
+- `stt: local`: it is set up. Go to step 6.
+- `stt: local (model not downloaded)`: the user chose it before, but the
+  speech model is not here yet. Do "Prepare local" below.
+- `stt: not set up`: ask: "Will you summarize podcasts? Most episodes have no
+  transcript, so this computer has to transcribe them. It is free and
+  private, but takes about 10 minutes for a 1-hour episode on a laptop CPU,
+  and downloads a speech model once (about 0.5 GB, or 1.6 GB with an NVIDIA
+  GPU). You can also set it up later."
+  - Yes: do "Prepare local".
+  - No: go to step 6. Queued episodes that need it then fail with a message
+    to run `/library-setup`, and `/summarize` offers to set it up.
 
-Local stays a choice the user makes here; never add `POD_TLDR_STT=local`
-without asking.
+It stays a choice the user makes; never run "Prepare local" without asking.
 
 **Prepare local.** Say that it now installs faster-whisper and downloads the
 speech model (the size above) and may take a few minutes. Run, with the Bash
 tool's longest timeout (600000 ms):
 `python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" --prepare-local`.
 
-- `0`: report its "ready" line (the model and the CPU or GPU) in one line.
+- `0`: report its "ready" line (the model and the CPU or GPU) in one line. If
+  step 4 kept a watcher that was already installed, its copy may be older and
+  stop long podcast runs early: refresh it with
+  `WATCH install --interval <its interval_seconds>`, which keeps its token.
 - `5`: the download is not finished; run the same command again, up to 3 runs
   in all. If it is still not done, say that the download continues the next
   time `/library-setup` runs, and that until then queue runs fail podcast
@@ -317,9 +309,8 @@ Give the page link and say:
   of being saved.
 - Podcasts work too: paste a feed URL to pick an episode, or an episode's
   audio link. An episode whose feed has no transcript is transcribed on this
-  computer with what step 5 set up: the user's own speech-to-text key, or
-  Whisper on this computer (slower). Say which in one line, or that
-  neither is set up yet, so those episodes fail until one is.
+  computer. If step 5 did not set that up, say in one line that those
+  episodes fail until `/library-setup` does.
 - With the page open beside a Claude Code session (for example in the Claude
   desktop app), the queue's Summarize now button asks that session to run
   the queue right away, after claude.ai asks to confirm.

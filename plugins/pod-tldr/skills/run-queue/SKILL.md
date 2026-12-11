@@ -7,8 +7,8 @@ description: Summarize the links waiting in the user's Pod TLDR queue, up to 5 p
 
 The queue is on the Pod TLDR server. This run claims each waiting video or
 podcast episode, fetches its transcript here on the user's machine (for an
-episode with no transcript in its feed, by speech-to-text with the user's own
-key, or with Whisper on this computer), writes the summary and saves it back.
+episode with no transcript in its feed, with Whisper on this computer, if the
+user has set that up), writes the summary and saves it back.
 
 The library page's Summarize now button sends this session a small object
 from the page, `{"label": …, "request": "run_queue", "queued": n}`. It means
@@ -67,23 +67,22 @@ allowed that one command and no other shell command.
       `python3 ${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py "<platform_id>" --lang <language>`.
       Speech-to-text can take a few minutes for a long episode: run podcast
       commands with the Bash tool's longest timeout (600000 ms). Exit code 5
-      means local speech-to-text is not finished yet (each run stops after
+      means speech-to-text is not finished yet (each run stops after
       8 minutes and keeps its progress): run the same command again, as it
       is, up to 5 runs in all. If it is still not done, call `fail_job` with
-      `error: "Local speech-to-text is still running; queue it again to
+      `error: "Speech-to-text is still running; queue it again to
       carry on."`.
       A long transcript is saved under `~/.cache/pod-tldr/transcripts/`;
       read it from there with the Read tool.
    5. If the script fails, call `fail_job` with `item: entry.item.item_id`
       and a one-line `error` (at most 200 characters, for example "The video
-      has no captions."). If it exited with code 4 (no speech-to-text key),
-      use `error: "No speech-to-text set up: add GROQ_API_KEY (or
-      DASHSCOPE_API_KEY for Chinese), or POD_TLDR_STT=local, to
-      ~/.config/pod-tldr/keys.env."`. If its message says faster-whisper
-      is missing, use `error: "Local speech-to-text needs uv: install it
-      from https://docs.astral.sh/uv/."`. If it says the speech model is not
-      downloaded, use `error: "Local speech-to-text's model isn't downloaded
-      yet: run /library-setup, then queue this again."`.
+      has no captions."). If it exited with code 4
+      (speech-to-text is not ready), use `error: "No transcript in the feed,
+      and speech-to-text isn't set up: run /library-setup, then queue this
+      again."`. If its message says faster-whisper is missing, use
+      `error: "Speech-to-text needs uv: install it from
+      https://docs.astral.sh/uv/."`. Never run `--prepare-local` in a queue
+      run: it downloads a large model.
       Go on to the next one.
    6. Write the summary as `pod-tldr.md` describes, following the `summarize`
       skill's guidelines (step 2 of `${CLAUDE_PLUGIN_ROOT}/skills/summarize/SKILL.md`).

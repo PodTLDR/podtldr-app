@@ -12,8 +12,7 @@
 # ///
 """Fetch a podcast episode's transcript as timestamped text.
 
-Usage: fetch_audio_transcript.py <episode> [--lang zh] [--stt auto|groq|dashscope|local] [--max-chars N]
-                                 [--no-model-download]
+Usage: fetch_audio_transcript.py <episode> [--lang zh] [--max-chars N] [--no-model-download]
        fetch_audio_transcript.py <feed URL>             (lists the feed's episodes)
        fetch_audio_transcript.py --prepare-local        (installs local speech-to-text now)
 
@@ -29,31 +28,23 @@ written to ~/.cache/pod-tldr/transcripts/ instead of stdout.
 Where the transcript comes from, in order:
   1. The feed's own <podcast:transcript> (SRT, WebVTT or JSON, which have
      timestamps). Free, and about 1 episode in 20 has one.
-  2. Speech-to-text, one of:
-       - Groq Whisper (whisper-large-v3-turbo) for English and most languages,
-         key GROQ_API_KEY;
-       - Alibaba Cloud Model Studio fun-asr for Chinese (feed language zh*,
-         or --lang zh), key DASHSCOPE_API_KEY;
-       - local: faster-whisper on this computer, no key and no cost
-         (--stt local, or POD_TLDR_STT=local). See "Local speech-to-text".
-     Keys and settings come from the environment, or from a KEY=value line in
-     ~/.config/pod-tldr/keys.env (POD_TLDR_KEYS_FILE overrides the path). The
-     queue watcher's runs see only the file. POD_TLDR_STT=groq|dashscope|local
-     there makes `--stt auto` (the default) always use that one.
+  2. Speech-to-text on this computer, with faster-whisper: no key, no cost, and
+     the audio goes to no service. It runs only once the user has set it up
+     with --prepare-local (library setup offers it), because that downloads a
+     model. See "Local speech-to-text" below.
   3. A plain-text or HTML transcript from the feed, without timestamps, when
-     there is no key for speech-to-text.
+     speech-to-text is not set up.
 
-Groq takes files up to 25 MB. A larger file is cut with ffmpeg into 20-minute
-mono 16 kHz 32 kbit/s MP3 chunks (about 5 MB each), each transcribed alone,
-and every chunk's timestamps are shifted by its start. Without ffmpeg a file
-over the limit is refused with a message saying so. fun-asr reads the audio
-from its public link itself, so nothing is downloaded or split for it.
+This script only ever sends GET requests, to the podcast's own hosts, and reads
+no API key. (Installing faster-whisper and its model is done by uv and
+huggingface_hub, from PyPI and Hugging Face.)
 
 Local speech-to-text runs faster-whisper (CTranslate2): the model
 `large-v3-turbo` on an NVIDIA GPU with CUDA 12 libraries, `small` on the CPU
 (POD_TLDR_LOCAL_MODEL overrides it, e.g. base or medium;
-POD_TLDR_LOCAL_DEVICE=cpu|cuda forces the device). The first run downloads the
-model into the Hugging Face cache (about 0.5 GB for small, 1.6 GB for
+POD_TLDR_LOCAL_DEVICE=cpu|cuda forces the device; --prepare-local remembers
+both, so later runs and the queue watcher use them too). The model is
+downloaded into the Hugging Face cache (about 0.5 GB for small, 1.6 GB for
 large-v3-turbo). It reads the audio itself, so ffmpeg is not needed. One run
 works for at most POD_TLDR_LOCAL_STT_TIMEOUT seconds (480), so it fits in one
 shell command; if the episode is not done by then, it keeps what it has under
@@ -68,10 +59,10 @@ have to download the model fails with code 4 instead (queue runs use it, so an
 unattended run never starts a 0.5-1.6 GB download).
 
 Exit codes: 0 done, 1 failed, 2 a feed URL without an episode (the episodes
-are listed), 4 no speech-to-text set up (no key, or faster-whisper missing),
+are listed), 4 speech-to-text not set up (or faster-whisper missing),
 5 local speech-to-text not finished yet: run the same command again.
 
-The cloud paths use only the standard library, so they run on any Python 3.9+.
+Everything but speech-to-text uses only the standard library, on any Python 3.9+.
 Local speech-to-text needs faster-whisper: if this Python cannot import it and
 `uv` is installed, the script reruns itself with `uv run --script`, which
 installs the versions pinned in the header above into uv's cache.
@@ -90,36 +81,22 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import uuid
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fetch_transcript import merge, transcript_dir, ts  # noqa: E402
+from fetch_transcript import child_env, merge, transcript_dir, ts  # noqa: E402
 
-EXIT_FAILED, EXIT_PICK, EXIT_NO_KEY, EXIT_AGAIN = 1, 2, 4, 5
+EXIT_FAILED, EXIT_PICK, EXIT_NO_STT, EXIT_AGAIN = 1, 2, 4, 5
 USER_AGENT = "pod-tldr/1.0 (+https://podtldr.app)"
 FEED_MAX = 32 * 1024 * 1024
 TRANSCRIPT_MAX = 10 * 1024 * 1024
 AUDIO_MAX = int(os.environ.get("POD_TLDR_MAX_AUDIO_MB", "1024")) * 1024 * 1024
-GROQ_URL = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
-GROQ_MODEL = os.environ.get("POD_TLDR_GROQ_MODEL", "whisper-large-v3-turbo")
-GROQ_MAX_BYTES = int(os.environ.get("POD_TLDR_GROQ_MAX_MB", "24")) * 1024 * 1024
-DASHSCOPE_URL = os.environ.get(
-    "DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/api/v1"
-)
-DASHSCOPE_MODEL = os.environ.get("POD_TLDR_DASHSCOPE_MODEL", "fun-asr")
-CHUNK_SECONDS = int(os.environ.get("POD_TLDR_CHUNK_SECONDS", "1200"))
-# A queue run holds its claim for 15 minutes; stop well before that. The limit
-# covers the whole run (feed, download, every upload, retry and poll), not just
-# the gaps between them, so no single slow call can outlast the claim.
-STT_DEADLINE = int(os.environ.get("POD_TLDR_STT_TIMEOUT", "780"))
-# Local speech-to-text is slower than the clouds, so it works in rounds: each
+# Speech-to-text is slow, so it works in rounds: each
 # run stops after this many seconds and the next run carries on. Kept under the
 # shell tool's 10-minute limit for one command, with room for installing
 # faster-whisper first.
@@ -135,14 +112,12 @@ PREPARE_BUDGET = 540
 AV_PINS = {(3, 9): "15.1.0", (3, 10): "17.1.0"}
 AV_PIN = "av==" + AV_PINS.get(sys.version_info[:2], "18.1.1")
 LOCAL_DEPS = f"{LOCAL_PIN} {AV_PIN}"
-UV_RERUN_ENV = "POD_TLDR_UV_RERUN"
 # A round past its deadline still finishes an episode with less than this many
 # seconds of audio left.
 NEAR_END = 30
 # The uv rerun is part of the same round: the parent passes on its deadline
-# (a time.time() value) so the child does not start a fresh budget.
-DEADLINE_ENV = "POD_TLDR_LOCAL_DEADLINE"
-STT_CHOICES = ("auto", "groq", "dashscope", "local")
+# in POD_TLDR_LOCAL_DEADLINE (a time.time() value) so the child does not start a
+# fresh budget. POD_TLDR_UV_RERUN=1 marks the child.
 # Download sizes, said before the first download.
 MODEL_GB = {
     "tiny": 0.08,
@@ -169,25 +144,6 @@ AUDIO_EXT = (
 TIMED_TYPES = ("srt", "subrip", "vtt", "json")
 # Language codes feeds use that Whisper knows by another code.
 WHISPER_ALIASES = {"nb": "no", "iw": "he", "in": "id", "ji": "yi", "fil": "tl"}
-CHINESE = re.compile(r"^(zh|yue|cmn|wuu|nan)(-|$)", re.I)
-WHISPER_LANG = {
-    "english": "en",
-    "chinese": "zh",
-    "mandarin": "zh",
-    "cantonese": "yue",
-    "japanese": "ja",
-    "korean": "ko",
-    "spanish": "es",
-    "french": "fr",
-    "german": "de",
-    "italian": "it",
-    "portuguese": "pt",
-    "russian": "ru",
-    "dutch": "nl",
-    "arabic": "ar",
-    "hindi": "hi",
-    "turkish": "tr",
-}
 
 
 TOO_LONG = "speech-to-text took too long; try again later"
@@ -233,14 +189,8 @@ def _public_only(url):
 
 class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if req.get_full_url().startswith(("http://", "https://")) and getattr(
-            req, "public_only", False
-        ):
-            _public_only(newurl)
-        new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None:
-            new.public_only = getattr(req, "public_only", False)
-        return new
+        _public_only(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 _opener = urllib.request.build_opener(_CheckedRedirect)
@@ -248,28 +198,23 @@ _opener = urllib.request.build_opener(_CheckedRedirect)
 
 def http_request(
     url,
-    data=None,
     headers=None,
-    method=None,
     timeout=60,
     max_bytes=FEED_MAX,
-    public_only=True,
     to_file=None,
     deadline=None,
 ):
-    """(status, headers, body bytes). Body goes to to_file instead when given. HTTP errors are answers, not exceptions.
+    """GET url: (status, headers, body bytes). Body goes to to_file instead when given. HTTP errors are answers, not exceptions.
 
     With a deadline (a time.monotonic() value), every socket wait is cut to the time left and
     the body stops being read once it passes, so the whole request ends by then."""
     if deadline is not None:
         timeout = min(timeout, remaining(deadline))
-    if public_only:
-        _public_only(url)
-    req = urllib.request.Request(url, data=data, method=method)
+    _public_only(url)
+    req = urllib.request.Request(url)
     req.add_header("User-Agent", USER_AGENT)
     for k, v in (headers or {}).items():
         req.add_header(k, v)
-    req.public_only = public_only
     try:
         resp = _opener.open(req, timeout=timeout)
     except urllib.error.HTTPError as e:
@@ -600,347 +545,6 @@ def feed_transcript(transcripts, timed):
     return None
 
 
-# ---------------------------------------------------------------- speech-to-text
-
-
-def keys_file():
-    if os.environ.get("POD_TLDR_KEYS_FILE"):
-        return os.path.expanduser(os.environ["POD_TLDR_KEYS_FILE"])
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(
-        os.path.expanduser("~"), ".config"
-    )
-    return os.path.join(base, "pod-tldr", "keys.env")
-
-
-def api_key(name):
-    """A key or setting: from the environment, else a NAME=value line in the keys file."""
-    if os.environ.get(name, "").strip():
-        return os.environ[name].strip()
-    path = keys_file()
-    try:
-        with open(path, encoding="utf-8") as fh:
-            lines = fh.read().splitlines()
-    except OSError:
-        return None
-    if hasattr(os, "stat") and os.name == "posix" and os.stat(path).st_mode & 0o077:
-        print(
-            f"note: {path} can be read by other users; run: chmod 600 {path}",
-            file=sys.stderr,
-        )
-    for line in lines:
-        k, sep, v = line.strip().removeprefix("export ").partition("=")
-        if sep and k.strip() == name:
-            return v.strip().strip("'\"") or None
-    return None
-
-
-def no_key(name, provider, signup):
-    return Failed(
-        f"speech-to-text needs a {provider} API key and none is set up. Get one at {signup}, "
-        f"then put the line {name}=<your key> in {keys_file()} (then chmod 600 it), "
-        f"or export {name} in the shell that runs Claude Code. The queue watcher reads only the file. "
-        f"Or, with no key, run speech-to-text on this computer: add POD_TLDR_STT=local to that file "
-        f"(slower; the first run downloads a 0.5 GB model).",
-        EXIT_NO_KEY,
-    )
-
-
-def multipart(fields, file_field, filename, content, content_type):
-    boundary = "----podtldr" + uuid.uuid4().hex
-    out = []
-    for k, v in fields:
-        out.append(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
-        )
-    out.append(
-        f'--{boundary}\r\nContent-Disposition: form-data; name="{file_field}"; filename="{filename}"\r\n'
-        f"Content-Type: {content_type}\r\n\r\n".encode()
-    )
-    out.append(content)
-    out.append(f"\r\n--{boundary}--\r\n".encode())
-    return b"".join(out), f"multipart/form-data; boundary={boundary}"
-
-
-def _api_error(provider, status, body):
-    try:
-        msg = json.loads(body.decode("utf-8", "replace"))
-        msg = (
-            (msg.get("error") or {}).get("message")
-            if isinstance(msg.get("error"), dict)
-            else msg.get("message")
-        )
-    except (ValueError, AttributeError):
-        msg = None
-    hint = {
-        401: " Check the API key.",
-        403: " Check the API key and that the model is enabled for it.",
-        413: " The audio chunk is too large.",
-        429: " The account's rate limit was reached; try later.",
-    }.get(status, "")
-    return Failed(
-        f"{provider} answered HTTP {status}{': ' + str(msg)[:200] if msg else ''}.{hint}"
-    )
-
-
-def groq_transcribe(path, key, language=None, deadline=None):
-    """One file (at most GROQ_MAX_BYTES) to [(start, text)] and the detected language code."""
-    with open(path, "rb") as fh:
-        content = fh.read()
-    fields = [
-        ("model", GROQ_MODEL),
-        ("response_format", "verbose_json"),
-        ("temperature", "0"),
-    ]
-    if language:
-        fields.append(("language", language))
-    body, ctype = multipart(
-        fields, "file", os.path.basename(path), content, "application/octet-stream"
-    )
-    for attempt in range(3):
-        status, headers, answer = http_request(
-            GROQ_URL.rstrip("/") + "/audio/transcriptions",
-            data=body,
-            method="POST",
-            headers={"Authorization": f"Bearer {key}", "Content-Type": ctype},
-            timeout=300,
-            max_bytes=TRANSCRIPT_MAX,
-            public_only=False,
-            deadline=deadline,
-        )
-        if (status == 429 or status >= 500) and attempt < 2:
-            wait = headers.get("Retry-After") if headers else None
-            wait = min(
-                float(wait)
-                if wait and wait.replace(".", "", 1).isdigit()
-                else 5 * (attempt + 1),
-                60,
-            )
-            if deadline is not None and wait >= remaining(deadline):
-                raise Failed(TOO_LONG)
-            time.sleep(wait)
-            continue
-        break
-    if status != 200:
-        raise _api_error("Groq", status, answer)
-    data = json.loads(answer.decode("utf-8"))
-    segs = [
-        (float(s.get("start") or 0), str(s.get("text") or "").strip())
-        for s in data.get("segments") or []
-        if isinstance(s, dict)
-    ]
-    lang = data.get("language")
-    lang = WHISPER_LANG.get(
-        str(lang).lower(), lang if isinstance(lang, str) and len(lang) <= 3 else None
-    )
-    return [s for s in segs if s[1]], lang
-
-
-def split_audio(src, workdir, deadline=None):
-    """[(offset seconds, chunk path)] of CHUNK_SECONDS-long mono MP3 chunks, cut by ffmpeg."""
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        size = os.path.getsize(src) // 1048576
-        raise Failed(
-            f"the audio file is {size} MB, over Groq's {GROQ_MAX_BYTES // 1048576} MB upload limit, and ffmpeg "
-            "is not installed to split it. Install ffmpeg (https://ffmpeg.org/download.html, or "
-            "`brew install ffmpeg` / `sudo apt install ffmpeg`), then retry."
-        )
-    chunks, start = [], 0
-    while start < 864000:
-        out = os.path.join(workdir, f"chunk{len(chunks):03d}.mp3")
-        try:
-            r = subprocess.run(
-                [
-                    ffmpeg,
-                    "-nostdin",
-                    "-v",
-                    "error",
-                    "-ss",
-                    str(start),
-                    "-t",
-                    str(CHUNK_SECONDS),
-                    "-i",
-                    src,
-                    "-vn",
-                    "-ac",
-                    "1",
-                    "-ar",
-                    "16000",
-                    "-b:a",
-                    "32k",
-                    "-f",
-                    "mp3",
-                    "-y",
-                    out,
-                ],
-                capture_output=True,
-                text=True,
-                timeout=900 if deadline is None else min(900, remaining(deadline)),
-            )
-        except subprocess.TimeoutExpired:
-            raise Failed(TOO_LONG) from None
-        if r.returncode != 0:
-            raise Failed(
-                "ffmpeg could not read the audio: "
-                + (r.stderr.strip().splitlines() or ["?"])[-1][:200]
-            )
-        # Past the end ffmpeg writes a header and no audio.
-        if not os.path.exists(out) or os.path.getsize(out) < 4096:
-            break
-        chunks.append((start, out))
-        start += CHUNK_SECONDS
-    if not chunks:
-        raise Failed("ffmpeg found no audio in the file")
-    return chunks
-
-
-def transcribe_groq(audio_url, language, deadline):
-    key = api_key("GROQ_API_KEY")
-    if not key:
-        raise no_key("GROQ_API_KEY", "Groq", "https://console.groq.com/keys")
-    whisper_lang = (
-        language.split("-")[0].lower()
-        if language and re.fullmatch(r"[A-Za-z]{2}(-.*)?", language)
-        else None
-    )
-    with tempfile.TemporaryDirectory(prefix="pod-tldr-audio-") as work:
-        src = os.path.join(
-            work,
-            "episode"
-            + (
-                os.path.splitext(urllib.parse.urlsplit(audio_url).path)[1][:6] or ".mp3"
-            ),
-        )
-        print("Downloading the audio…", file=sys.stderr)
-        with open(src, "wb") as fh:
-            status, _, _ = http_request(
-                audio_url,
-                timeout=120,
-                max_bytes=AUDIO_MAX,
-                to_file=fh,
-                deadline=deadline,
-            )
-        if status != 200:
-            raise Failed(f"the audio file answered HTTP {status}")
-        parts = (
-            [(0, src)]
-            if os.path.getsize(src) <= GROQ_MAX_BYTES
-            else split_audio(src, work, deadline)
-        )
-        segs, detected = [], None
-        for i, (offset, path) in enumerate(parts):
-            remaining(deadline)
-            if len(parts) > 1:
-                print(f"Transcribing part {i + 1} of {len(parts)}…", file=sys.stderr)
-            got, lang = groq_transcribe(path, key, whisper_lang, deadline)
-            detected = detected or lang
-            segs += [(offset + t, text) for t, text in got]
-    return segs, whisper_lang or detected, f"Groq {GROQ_MODEL}"
-
-
-def transcribe_dashscope(audio_url, deadline):
-    key = api_key("DASHSCOPE_API_KEY")
-    if not key:
-        raise no_key(
-            "DASHSCOPE_API_KEY",
-            "Alibaba Cloud Model Studio (DashScope)",
-            "https://bailian.console.aliyun.com/ (API keys)",
-        )
-    base = DASHSCOPE_URL.rstrip("/")
-    auth = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    body = json.dumps(
-        {
-            "model": DASHSCOPE_MODEL,
-            "input": {"file_urls": [audio_url]},
-            "parameters": {},
-        }
-    ).encode()
-    status, _, answer = http_request(
-        base + "/services/audio/asr/transcription",
-        data=body,
-        method="POST",
-        headers={**auth, "X-DashScope-Async": "enable"},
-        timeout=60,
-        max_bytes=1 << 20,
-        public_only=False,
-        deadline=deadline,
-    )
-    if status != 200:
-        raise _api_error("DashScope", status, answer)
-    task = (json.loads(answer.decode("utf-8")).get("output") or {}).get("task_id")
-    if not task:
-        raise Failed("DashScope did not start a transcription task")
-    print("Transcribing with fun-asr (Chinese)…", file=sys.stderr)
-    while True:
-        if remaining(deadline) <= 3:
-            raise Failed(TOO_LONG)
-        time.sleep(3)
-        status, _, answer = http_request(
-            f"{base}/tasks/{urllib.parse.quote(task)}",
-            headers=auth,
-            timeout=30,
-            max_bytes=1 << 20,
-            public_only=False,
-            deadline=deadline,
-        )
-        if status != 200:
-            raise _api_error("DashScope", status, answer)
-        out = json.loads(answer.decode("utf-8")).get("output") or {}
-        state = out.get("task_status")
-        if state in ("PENDING", "RUNNING"):
-            continue
-        if state != "SUCCEEDED":
-            raise Failed(
-                f"DashScope transcription {str(state).lower()}: {str(out.get('message') or '')[:200]}"
-            )
-        break
-    results = [r for r in out.get("results") or [] if isinstance(r, dict)]
-    url = next(
-        (
-            r.get("transcription_url")
-            for r in results
-            if r.get("subtask_status") in (None, "SUCCEEDED")
-        ),
-        None,
-    )
-    if not url:
-        msg = next((r.get("message") for r in results if r.get("message")), "no result")
-        raise Failed(f"DashScope could not transcribe the audio: {str(msg)[:200]}")
-    status, _, answer = http_request(
-        url, timeout=60, max_bytes=TRANSCRIPT_MAX, public_only=False, deadline=deadline
-    )
-    if status != 200:
-        raise Failed(f"DashScope's result answered HTTP {status}")
-    segs = []
-    for t in json.loads(answer.decode("utf-8")).get("transcripts") or []:
-        for s in t.get("sentences") or []:
-            if isinstance(s, dict) and str(s.get("text") or "").strip():
-                segs.append(
-                    (float(s.get("begin_time") or 0) / 1000, str(s["text"]).strip())
-                )
-    segs.sort(key=lambda s: s[0])
-    return segs, "zh", f"Alibaba {DASHSCOPE_MODEL}"
-
-
-def stt_preference():
-    """POD_TLDR_STT (groq, dashscope or local) from the environment or the keys file, or None."""
-    pref = (api_key("POD_TLDR_STT") or "").strip().lower()
-    return pref if pref in STT_CHOICES[1:] else None
-
-
-def choose_stt(choice, language):
-    """--stt wins; then POD_TLDR_STT; then fun-asr for Chinese and Groq for the rest.
-
-    Local is used only when asked for, never as a guess: it downloads a model and is
-    much slower, so the user turns it on once and every run is then predictable."""
-    if choice != "auto":
-        return choice
-    pref = stt_preference()
-    if pref:
-        return pref
-    return "dashscope" if language and CHINESE.match(language) else "groq"
-
-
 # ---------------------------------------------------------------- local speech-to-text
 
 
@@ -966,7 +570,7 @@ def missing_engine(detail=""):
         + ". Install uv (https://docs.astral.sh/uv/getting-started/installation/) and run "
         f"again: the script then installs {LOCAL_PIN} by itself. Or install it into this "
         f"Python: python3 -m pip install --user {LOCAL_DEPS}",
-        EXIT_NO_KEY,
+        EXIT_NO_STT,
     )
 
 
@@ -988,13 +592,13 @@ def load_engine(argv, deadline=None):
     try:
         import faster_whisper
     except ImportError as e:
-        if os.environ.get(UV_RERUN_ENV):
+        if os.environ.get("POD_TLDR_UV_RERUN"):
             raise missing_engine(
                 f"uv installed it, but it does not load: {e}"
             ) from None
         faster_whisper, why = None, "the first time it installs it, about 150 MB"
     else:
-        if _engine_matches(faster_whisper) or os.environ.get(UV_RERUN_ENV):
+        if _engine_matches(faster_whisper) or os.environ.get("POD_TLDR_UV_RERUN"):
             return faster_whisper
         why = "this Python has another version of it or of PyAV"
     uv = find_uv()
@@ -1009,13 +613,15 @@ def load_engine(argv, deadline=None):
         raise missing_engine()
     print(f"Running with uv to load {LOCAL_PIN} ({why})…", file=sys.stderr)
     sys.stderr.flush()
-    env = dict(os.environ, **{UV_RERUN_ENV: "1"})
+    env = dict(child_env(), POD_TLDR_UV_RERUN="1")
     if deadline is not None:
-        env[DEADLINE_ENV] = f"{time.time() + deadline - time.monotonic():.3f}"
+        env["POD_TLDR_LOCAL_DEADLINE"] = (
+            f"{time.time() + deadline - time.monotonic():.3f}"
+        )
     code = subprocess.call(
         [uv, "run", "--quiet", "--script", os.path.abspath(__file__), *argv], env=env
     )
-    if code not in (0, EXIT_FAILED, EXIT_NO_KEY, EXIT_AGAIN):
+    if code not in (0, EXIT_FAILED, EXIT_NO_STT, EXIT_AGAIN):
         # Not one of this script's own answers, so uv itself failed (its message is above).
         raise missing_engine(f"uv could not install it, exit code {code}")
     sys.exit(code)
@@ -1051,7 +657,8 @@ def _cuda_ready():
 
 
 def local_device():
-    forced = (api_key("POD_TLDR_LOCAL_DEVICE") or "").strip().lower()
+    forced = os.environ.get("POD_TLDR_LOCAL_DEVICE", "").strip().lower()
+    forced = forced or _setup_record().get("chosen_device")
     if forced in ("cpu", "cuda"):
         return forced
     if os.path.exists(gpu_failed_marker()):
@@ -1068,27 +675,50 @@ def ready_file():
     return os.path.join(os.path.expanduser("~"), ".cache", "pod-tldr", "local-stt.json")
 
 
-def _remember_model(name, device, path):
+def _setup_record():
+    """What --prepare-local and the last run left in ready_file(); {} if never set up."""
+    try:
+        with open(ready_file(), encoding="utf-8") as fh:
+            rec = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
+def _write_record(rec):
     try:
         os.makedirs(os.path.dirname(ready_file()), exist_ok=True)
         with open(ready_file(), "w", encoding="utf-8") as fh:
-            json.dump({"model": name, "device": device, "path": path}, fh)
+            json.dump(rec, fh)
     except OSError:
         pass
 
 
+def _remember_model(name, device, path):
+    _write_record(dict(_setup_record(), model=name, device=device, path=path))
+
+
+def local_chosen():
+    """True once the user has set up local speech-to-text here (--prepare-local)."""
+    return bool(_setup_record())
+
+
 def local_model_ready():
-    """True when a model for local speech-to-text has been downloaded and loaded here."""
-    try:
-        with open(ready_file(), encoding="utf-8") as fh:
-            rec = json.load(fh)
-        path, name = str(rec["path"]), str(rec["model"])
-    except (OSError, ValueError, KeyError, TypeError):
+    """True when the model that runs here would use has been downloaded and loaded."""
+    rec = _setup_record()
+    path, name = rec.get("path"), rec.get("model")
+    if not path or not name or name != local_model_name(rec.get("device")):
         return False
-    wanted = (api_key("POD_TLDR_LOCAL_MODEL") or "").strip()
-    if wanted and wanted != name:
-        return False
-    return os.path.isfile(os.path.join(path, "model.bin"))
+    return os.path.isfile(os.path.join(str(path), "model.bin"))
+
+
+def not_set_up():
+    return Failed(
+        "this episode has no transcript in its feed, and speech-to-text is not set up on this "
+        "computer. Run /library-setup, or `python3 fetch_transcript.py --prepare-local`, to set "
+        "it up (it downloads a speech model, about 0.5 GB, or 1.6 GB with an NVIDIA GPU)",
+        EXIT_NO_STT,
+    )
 
 
 def _model_dir(path):
@@ -1097,8 +727,10 @@ def _model_dir(path):
 
 
 def local_model_name(device):
-    return (api_key("POD_TLDR_LOCAL_MODEL") or "").strip() or (
-        "large-v3-turbo" if device == "cuda" else "small"
+    return (
+        os.environ.get("POD_TLDR_LOCAL_MODEL", "").strip()
+        or _setup_record().get("chosen_model")
+        or ("large-v3-turbo" if device == "cuda" else "small")
     )
 
 
@@ -1134,7 +766,7 @@ def fetch_model(fw, name, deadline, allow_download=True):
             + (f" (about {size} GB)" if size else "")
             + ". Run /library-setup, or `python3 fetch_transcript.py --prepare-local`, "
             "to download it, then try again",
-            EXIT_NO_KEY,
+            EXIT_NO_STT,
         )
     print(
         f"Downloading the {name} speech model"
@@ -1148,7 +780,7 @@ def fetch_model(fw, name, deadline, allow_download=True):
         _download_cmd(name),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        env=dict(os.environ, HF_HUB_DISABLE_PROGRESS_BARS="1"),
+        env=dict(child_env(), HF_HUB_DISABLE_PROGRESS_BARS="1"),
         cwd=stt_cache_dir(),
     )
     try:
@@ -1243,7 +875,7 @@ def transcribe_local(
 ):
     """Whisper on this computer, in rounds that each end by the deadline.
 
-    Returns ([(start, text)], language, description), like the cloud paths. The audio
+    Returns ([(start, text)], language, description). The audio
     and the segments found so far are kept under ~/.cache/pod-tldr/stt/ between rounds,
     so a run that stops at the deadline (exit code 5) loses nothing. Any other failure
     removes them, so a retry starts clean. A finished transcript is kept (the audio is
@@ -1391,8 +1023,15 @@ def _mark_gpu_failed():
 
 
 def prepare_local():
-    """Install faster-whisper and download the model now, so queue runs find them ready."""
+    """Install faster-whisper and download the model now, so queue runs find them ready.
+
+    The model and device named in the environment are kept for later runs, which the
+    queue watcher starts without the user's variables; with none named, the defaults."""
     deadline = local_deadline(time.monotonic(), PREPARE_BUDGET)
+    rec = _setup_record()
+    rec["chosen_model"] = os.environ.get("POD_TLDR_LOCAL_MODEL", "").strip()
+    rec["chosen_device"] = os.environ.get("POD_TLDR_LOCAL_DEVICE", "").strip().lower()
+    _write_record(rec)
     fw = load_engine(["--prepare-local"], deadline)
     device = local_device()
     for attempt in [device] + (["cpu"] if device == "cuda" else []):
@@ -1608,7 +1247,11 @@ def https_link(url):
 
 def local_deadline(started, budget=None):
     """This round's deadline: the budget from the start, or the parent's under the uv rerun."""
-    passed = os.environ.get(DEADLINE_ENV) if os.environ.get(UV_RERUN_ENV) else None
+    passed = (
+        os.environ.get("POD_TLDR_LOCAL_DEADLINE")
+        if os.environ.get("POD_TLDR_UV_RERUN")
+        else None
+    )
     if passed:
         try:
             return time.monotonic() + float(passed) - time.time()
@@ -1620,7 +1263,6 @@ def local_deadline(started, budget=None):
 def run(a):
     # Counted from the start, so reading the feed and its transcript use up the same budget.
     started = time.monotonic()
-    deadline = started + STT_DEADLINE
     target = a.episode.strip()
     if "://" not in target:
         target = "https://" + target
@@ -1681,30 +1323,26 @@ def run(a):
             + ("" if timed else " (no timestamps)"),
         )
     else:
-        provider = choose_stt(a.stt, language)
         try:
-            if provider == "local":
-                argv = [a.episode, "--stt", "local", "--max-chars", str(a.max_chars)]
-                if a.lang:
-                    argv += ["--lang", a.lang]
-                if a.no_model_download:
-                    argv += ["--no-model-download"]
-                segs, lang, detail = transcribe_local(
-                    audio,
-                    language,
-                    local_deadline(started),
-                    argv,
-                    allow_download=not a.no_model_download,
-                )
-            elif provider == "dashscope":
-                segs, lang, detail = transcribe_dashscope(audio, deadline)
-            else:
-                segs, lang, detail = transcribe_groq(audio, language, deadline)
+            if not local_chosen():
+                raise not_set_up()
+            argv = [a.episode, "--max-chars", str(a.max_chars)]
+            if a.lang:
+                argv += ["--lang", a.lang]
+            if a.no_model_download:
+                argv += ["--no-model-download"]
+            segs, lang, detail = transcribe_local(
+                audio,
+                language,
+                local_deadline(started),
+                argv,
+                allow_download=not a.no_model_download,
+            )
         except Failed as e:
-            # No key, but the feed has an untimed transcript: better than nothing.
+            # Not set up, but the feed has an untimed transcript: better than nothing.
             plain = (
                 feed_transcript(transcripts, timed=False)
-                if e.code == EXIT_NO_KEY and transcripts
+                if e.code == EXIT_NO_STT and transcripts
                 else None
             )
             if not plain:
@@ -1749,7 +1387,6 @@ def main(argv=None):
         default=None,
         help="the episode's language, e.g. en or zh (default: the feed's)",
     )
-    ap.add_argument("--stt", choices=STT_CHOICES, default="auto")
     ap.add_argument("--max-chars", type=int, default=25000)
     a = ap.parse_args(argv)
     if not a.episode and not a.prepare_local:
