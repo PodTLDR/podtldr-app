@@ -1,0 +1,25 @@
+# Area labels for pull requests, applied by .github/workflows/labeler.yml.
+# Release notes group pull requests by these labels (.github/release.yml).
+#
+# design/ has no label of its own: the plugin page, the server's pages and the
+# site each keep a copy of the tokens (checked by tests/plugin/test_design_tokens.py),
+# so a design change that ships also edits those copies and gets their labels.
+
+area:plugin:
+  - changed-files:
+      - any-glob-to-any-file:
+          - plugins/**
+          - summary-page/**
+          - .claude-plugin/**
+
+area:server:
+  - changed-files:
+      - any-glob-to-any-file: server/**
+
+area:db:
+  - changed-files:
+      - any-glob-to-any-file: supabase/**
+
+area:site:
+  - changed-files:
+      - any-glob-to-any-file: site/**

@@ -1,0 +1,25 @@
+name: Label
+
+# pull_request_target runs with this repository's token, so pull requests from
+# forks get labels too. It runs the workflow from main and must never check
+# out or run the pull request's code: the labeler only reads the list of
+# changed files through the API.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  area:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # Adds the labels in .github/labeler.yml, creating any that are missing.
+      # sync-labels off: never removes a label, so hand-added ones stay.
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          sync-labels: false

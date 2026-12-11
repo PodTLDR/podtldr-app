@@ -1,0 +1,24 @@
+# Categories for the generated notes of a GitHub release (gh release create
+# --generate-notes). A pull request goes under the first category whose label
+# it has. Area labels come from .github/labeler.yml; add `breaking` by hand.
+changelog:
+  exclude:
+    labels:
+      - duplicate
+      - invalid
+      - wontfix
+  categories:
+    - title: ⚠️ Breaking changes
+      labels: [breaking]
+    - title: Dependencies
+      labels: [dependencies]
+    - title: Plugin
+      labels: ["area:plugin"]
+    - title: Server
+      labels: ["area:server"]
+    - title: Database
+      labels: ["area:db"]
+    - title: Site
+      labels: ["area:site"]
+    - title: Other
+      labels: ["*"]
