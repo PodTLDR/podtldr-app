@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "Pod TLDR": {
+    "Pod_TLDR": {
       "type": "http",
       "url": "https://mcp.podtldr.app/mcp"
     }

@@ -370,9 +370,11 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
   "use strict";
 
   // The page owns no data. The queue and library live on the Pod TLDR server, reached through the
-  // viewer's claude.ai connector of this exact name. Summaries are written by /run-queue in Claude Code
-  // on the viewer's computer, which fetches the transcripts.
-  var SERVER = "Pod TLDR";
+  // viewer's claude.ai connector, which is found by its exact name: the plugin's name for it, or the
+  // one it had before 0.7.1. SERVER is the name in use; firstRead() sets it. Summaries are written by
+  // /run-queue in Claude Code on the viewer's computer, which fetches the transcripts.
+  var SERVERS = ["Pod_TLDR", "Pod TLDR"];
+  var SERVER = SERVERS[0];
   var CONNECTOR_URL = "https://mcp.podtldr.app/mcp";
   var SINGLE_CALL_BYTES = 200000;
   var MAX_PARTS = 6;
@@ -395,7 +397,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
     loaded: false, queueLoaded: false, conn: null, stale: false, selected: null, busy: false,
     hiddenIds: {}, knownIds: null, filter: { q: "", chan: "", topic: "" }, tab: "all", layout: "list", order: [], navOrder: [],
     topicView: null };   // with a topic chosen: the server's list of entries with that tag
-  var mcp = null, sample = null, sampleChecked = false, ctl = null, watching = false;
+  var mcp = null, sample = null, sampleChecked = false, ctl = null, watching = "", unwatch = [], finding = Promise.resolve();
   // room: only for "Summarize now", which hands a run_queue request to the viewer's own Claude
   // beside this page. canSend is the platform's last answer to canSendToClaudeSession().
   var room = null, canSend = "off";
@@ -736,7 +738,40 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
 
   function call(tool, input, opts) {
     if (!mcp) return Promise.reject({ code: "capability_disabled" });
-    return mcp.callTool(SERVER, tool, input, opts).then(payloadOf);
+    // A link pasted while the page is still finding the connector waits for its name.
+    return finding.then(function () { return mcp.callTool(SERVER, tool, input, opts); }).then(payloadOf);
+  }
+
+  // The names to try, likeliest first. Until the viewer has been asked about a connector it is listed
+  // from the page's own declaration, connected or not, so the list alone can't say which name is right.
+  async function serverNames() {
+    var rank = {};
+    try {
+      ((await mcp.listTools()).servers || []).forEach(function (s) {
+        rank[s.server] = !(s.tools || []).length ? 3 : s.authStatus === "connected" ? 0 : s.authStatus === "needs_reauth" ? 2 : 1;
+      });
+    } catch (e) { /* the calls below say what is wrong */ }
+    function of(name) { return name in rank ? rank[name] : 4; }
+    return SERVERS.slice().sort(function (a, b) { return of(a) - of(b); });
+  }
+
+  // Reads the library under each name until one answers, and keeps that name. Only a connector that is
+  // missing or signed out moves on to the next: anything else, such as the viewer saying no, is the answer.
+  async function firstRead() {
+    var names = await serverNames(), problem = null;
+    for (var i = 0; i < names.length; i++) {
+      try {
+        var p = payloadOf(await mcp.callTool(names[i], "list_library", { limit: PAGE_SIZE }));
+        SERVER = names[i];
+        return p;
+      } catch (e) {
+        var code = e && e.code;
+        if (["server_not_connected", "server_not_found", "needs_reauth"].indexOf(code) < 0) { SERVER = names[i]; throw e; }
+        // Signed out says more than missing: it is the connector the viewer has.
+        if (!problem || (code === "needs_reauth" && problem.code !== code)) { problem = e; SERVER = names[i]; }
+      }
+    }
+    throw problem;
   }
 
   function refresh(tool) {
@@ -858,8 +893,10 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
   // The first read is a call, not a watch: only a call can ask the viewer to allow the connector.
   async function connect() {
     state.conn = null; renderAll();
+    var first = firstRead();
+    finding = first.catch(function () {});
     try {
-      setLibrary(await call("list_library", { limit: PAGE_SIZE }) || {});
+      setLibrary(await first || {});
       renderAll();
     } catch (e) { onError(e, "library"); return; }
     // A watch never asks for approval, so the queue gets one call of its own too.
@@ -870,18 +907,19 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
   }
 
   function startWatches() {
-    if (watching || !mcp || typeof mcp.watchTool !== "function") return;
-    watching = true;
-    mcp.watchTool(SERVER, "list_library", { limit: PAGE_SIZE }, function (ev) {
+    if (watching === SERVER || !mcp || typeof mcp.watchTool !== "function") return;
+    unwatch.forEach(function (stop) { if (typeof stop === "function") stop(); });   // left from the other name
+    watching = SERVER;
+    unwatch = [mcp.watchTool(SERVER, "list_library", { limit: PAGE_SIZE }, function (ev) {
       if (ev.type === "error") { onError(ev.error, "library"); return; }
       setLibrary(payloadOf(ev.result) || {});
       renderAll();
-    }, { refetchInterval: LIBRARY_POLL_MS });
+    }, { refetchInterval: LIBRARY_POLL_MS }),
     mcp.watchTool(SERVER, "list_queue", { limit: 50 }, function (ev) {
       if (ev.type === "error") { onError(ev.error, "queue"); return; }
       setQueue(payloadOf(ev.result) || {});
       renderQueue(); renderDup(); renderConn(); checkSend();
-    }, { refetchInterval: QUEUE_POLL_MS });
+    }, { refetchInterval: QUEUE_POLL_MS })];
   }
 
   // A topic filter asks the server, so it covers the whole library, not just the pages loaded.
@@ -1217,7 +1255,7 @@ textarea { min-height: 170px; resize: vertical; font-family: var(--font-mono); f
       if (state.stale) box.replaceChildren(h("span", { text: "Pod TLDR isn't answering right now. What you see may be out of date; it refreshes on its own." }));
       return;
     }
-    var addText = "In claude.ai, open Customize, then Plugins, install the pod-tldr plugin and connect Pod TLDR on its page. Or add a custom connector in Settings, Connectors named exactly “" + SERVER + "” with the address " + CONNECTOR_URL + ". Then reload this page.";
+    var addText = "In claude.ai, open Customize, then Plugins, install the pod-tldr plugin and connect Pod TLDR on its page. Or add a custom connector in Settings, Connectors named exactly “" + SERVERS[0] + "” with the address " + CONNECTOR_URL + ". Then reload this page.";
     switch (c.code) {
       case "no_mcp": kids.push("This view can't reach Pod TLDR. Open the page in claude.ai to see your library."); break;
       case "server_not_connected": kids.push("This page reads your library through Pod TLDR, which isn't connected to your claude.ai account yet. " + addText); break;

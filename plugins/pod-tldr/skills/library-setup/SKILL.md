@@ -21,11 +21,11 @@ sign in for the user. Tell them exactly this, then stop:
 >   Plugins, then pod-tldr. Under Connectors, connect Pod TLDR and sign in or
 >   create an account, then choose Allow. Start a new session.
 > - **Plugin installed only in Claude Code (`/plugin install`):** run `/mcp`,
->   choose `plugin:pod-tldr:Pod TLDR` and authenticate (or run
->   `claude mcp login "plugin:pod-tldr:Pod TLDR"` in a terminal, then start a
+>   choose `plugin:pod-tldr:Pod_TLDR` and authenticate (or run
+>   `claude mcp login "plugin:pod-tldr:Pod_TLDR"` in a terminal, then start a
 >   new session). Your library page in claude.ai can't use this sign-in, so
 >   also install the plugin in claude.ai, or add a custom connector there
->   (Settings, then Connectors) named exactly `Pod TLDR` with the address
+>   (Settings, then Connectors) named exactly `Pod_TLDR` with the address
 >   `https://mcp.podtldr.app/mcp`.
 >
 > Then run `/library-setup` again.
@@ -41,7 +41,8 @@ Plugins, or in Settings, Connectors) and stop.
 The library page runs in claude.ai, so it reaches the server only through
 Pod TLDR on the user's claude.ai account: the plugin's own connector when the
 plugin is installed in claude.ai, or a custom connector named exactly
-`Pod TLDR`. A Claude Code-only sign-in does not count.
+`Pod_TLDR`. One named `Pod TLDR`, the name before 0.7.1, works too. A Claude
+Code-only sign-in does not count.
 
 If the session has `mcp__claude_ai_Pod_TLDR__…` tools, or the Pod TLDR tools
 under a second, id-named server (`mcp__<id>__…`, as the Claude desktop app
@@ -53,7 +54,7 @@ address), so tell the user:
 > installed there, check that Pod TLDR is connected on its page (Customize,
 > Plugins, pod-tldr). If you installed the plugin only in Claude Code, install
 > it in claude.ai too, or add a custom connector in Settings, Connectors named
-> exactly `Pod TLDR` with the address `https://mcp.podtldr.app/mcp`.
+> exactly `Pod_TLDR` with the address `https://mcp.podtldr.app/mcp`.
 
 Then go on: the page can be published before the connector exists.
 
@@ -95,7 +96,7 @@ If the Artifact tool's quickstart has not run in this session, call it with
 - `capabilities`, exactly:
 
   ```json
-  {"mcp": {"servers": [{"server": "Pod TLDR", "tools": ["list_queue", "list_library", "get_summary", "enqueue", "delete_summary", "save_summary", "list_feed_episodes"]}]}, "sample": {}, "room": {}}
+  {"mcp": {"servers": [{"server": "Pod_TLDR", "tools": ["list_queue", "list_library", "get_summary", "enqueue", "delete_summary", "save_summary", "list_feed_episodes"]}, {"server": "Pod TLDR", "tools": ["list_queue", "list_library", "get_summary", "enqueue", "delete_summary", "save_summary", "list_feed_episodes"]}]}, "sample": {}, "room": {}}
   ```
 
 `list_feed_episodes` lets the page read a podcast feed the viewer pastes and
@@ -106,10 +107,15 @@ offer its episodes to pick from. An existing page needs this republish (option
 request to the Claude conversation open beside the page, after the viewer
 confirms in claude.ai's own dialog. The page never gets device tokens.
 
-The page calls the connector by the name `Pod TLDR`, so it must match the
-connector's name in claude.ai exactly: the plugin's connector has that name,
-and a custom one must be given it. The artifact starts private to the
-user.
+The page finds the connector by its exact name in claude.ai. Both entries are
+the same server: `Pod_TLDR` is the plugin's name for it, and what a custom
+connector must be called; `Pod TLDR` is the name before 0.7.1, which some
+accounts still have. Declare both, even if the user has only one: the page
+uses whichever is connected. The artifact starts private to the user.
+
+A page published before 0.7.1 knows only the old name. It needs this republish
+(option 1 above), with both entries, to work with a connector named
+`Pod_TLDR`.
 
 ## 3. Save the link
 

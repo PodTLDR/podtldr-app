@@ -30,7 +30,7 @@ See the [privacy policy](https://mcp.podtldr.app/privacy) for what Pod TLDR keep
 
 1. Open **Customize**, then **Plugins**. Choose **Add**, then **Add marketplace**, and enter `PodTLDR/podtldr-app`.
 2. Install **pod-tldr**.
-3. On the plugin's page, under **Connectors**, connect **Pod TLDR** and sign in to your Pod TLDR account (email or Google), or create one. Then choose Allow.
+3. On the plugin's page, under **Connectors**, connect Pod TLDR (its connector is named `Pod_TLDR`) and sign in to your Pod TLDR account (email or Google), or create one. Then choose Allow.
 
 The plugin and its connector are saved to your Claude account, so you have them wherever you sign in: chat on the web, desktop and mobile, your library page, and Claude Code with the same account. On a Team or Enterprise plan, an Owner first adds the plugin's connector under **Organization settings**, then **Connectors**.
 
@@ -41,13 +41,13 @@ The plugin and its connector are saved to your Claude account, so you have them 
 /plugin install pod-tldr@pod-tldr
 ```
 
-From a local clone, use the clone's path instead: `/plugin marketplace add ./podtldr-app`. Then run `/mcp`, choose `plugin:pod-tldr:Pod TLDR` and authenticate, or in a terminal:
+From a local clone, use the clone's path instead: `/plugin marketplace add ./podtldr-app`. Then run `/mcp`, choose `plugin:pod-tldr:Pod_TLDR` and authenticate, or in a terminal:
 
 ```
-claude mcp login "plugin:pod-tldr:Pod TLDR"
+claude mcp login "plugin:pod-tldr:Pod_TLDR"
 ```
 
-A plugin installed this way stays on this computer, and so does its sign-in: your library page in claude.ai can't use it. For the page, also install the plugin in claude.ai as above, or add a custom connector there (**Settings**, then **Connectors**) named exactly `Pod TLDR` with the address `https://mcp.podtldr.app/mcp`.
+A plugin installed this way stays on this computer, and so does its sign-in: your library page in claude.ai can't use it. For the page, also install the plugin in claude.ai as above, or add a custom connector there (**Settings**, then **Connectors**) named exactly `Pod_TLDR` with the address `https://mcp.podtldr.app/mcp`.
 
 ### Transcripts
 
@@ -117,6 +117,14 @@ The watcher only runs while your computer is on and you are signed in; links wai
 
 With the library page open beside a Claude Code session (for example in the Claude desktop app), the queue's **Summarize now** button asks that session to run `/run-queue` right away. claude.ai asks you to confirm first. The button only shows while links are waiting and a Claude conversation is open beside the page. If that conversation is a claude.ai chat rather than Claude Code on your computer, `/run-queue` claims nothing and tells you where to run it, since transcripts can't be fetched there.
 
+### Upgrading to 0.7.1
+
+The plugin's server is now named `Pod_TLDR`; it was `Pod TLDR`. Its address, its tools and your library are the same, and the queue watcher needs no change.
+
+- **Sign-in:** Claude Code keeps a sign-in under the server's name, so a Claude Code-only install may have to sign in once more: run `/mcp` and choose `plugin:pod-tldr:Pod_TLDR`. In claude.ai, check that the connector on the plugin's page is still connected.
+- **Library page:** run `/library-setup` again and choose to update the page in place. A page published before 0.7.1 looks only for a connector named `Pod TLDR`, so it stops loading if yours becomes `Pod_TLDR`. The updated page works with either name.
+- **A connector you added yourself** can keep the name `Pod TLDR`.
+
 ### Upgrading from 0.3
 
 The plugin was called `youtube-summarizer`, in the `youtube-tools` marketplace, before 0.4. Remove both and add them under the new names:
@@ -128,7 +136,7 @@ The plugin was called `youtube-summarizer`, in the `youtube-tools` marketplace, 
 /plugin install pod-tldr@pod-tldr
 ```
 
-Or install it in claude.ai as above. The skills are renamed: `/yt-summary` is now `/summarize`, `/yt-queue` is `/run-queue`, `/yt-setup` is `/library-setup`, and `/yt-migrate` is gone. A crontab line that runs `/youtube-summarizer:yt-queue` needs the new name, `/pod-tldr:run-queue` (run `/library-setup` for the new line). A Claude Code install also needs its own sign-in once (`/mcp`, then `plugin:pod-tldr:Pod TLDR`): until then it hides the `Pod TLDR` connector you added in 0.3 from Claude Code. Keep that connector if you don't install the plugin in claude.ai; the library page uses it.
+Or install it in claude.ai as above. The skills are renamed: `/yt-summary` is now `/summarize`, `/yt-queue` is `/run-queue`, `/yt-setup` is `/library-setup`, and `/yt-migrate` is gone. A crontab line that runs `/youtube-summarizer:yt-queue` needs the new name, `/pod-tldr:run-queue` (run `/library-setup` for the new line). A Claude Code install also needs its own sign-in once (`/mcp`, then `plugin:pod-tldr:Pod_TLDR`): until then it hides the `Pod TLDR` connector you added in 0.3 from Claude Code. Keep that connector if you don't install the plugin in claude.ai; the library page uses it.
 
 ### Tool names
 
@@ -157,7 +165,7 @@ Works with `watch?v=`, `youtu.be/`, `/shorts/`, `/live/`, `/embed/` links and ba
 
 ## The library page
 
-The page source is [`page/index.html`](page/index.html) (`summary-page/index.html` at the root of the repository links to it). It holds no data of its own: it lists your library and queue through Pod TLDR on your claude.ai account (the plugin's connector when the plugin is installed in claude.ai, or a custom connector named exactly `Pod TLDR`; a Claude Code-only install can't serve it), polling the queue every 30 seconds, and adds, retries and deletes through the same tools. It can also summarize a transcript you paste, with Claude, and save it to the library. The first time it calls Pod TLDR, claude.ai asks you once to allow it.
+The page source is [`page/index.html`](page/index.html) (`summary-page/index.html` at the root of the repository links to it). It holds no data of its own: it lists your library and queue through Pod TLDR on your claude.ai account (the plugin's connector when the plugin is installed in claude.ai, or a custom connector named exactly `Pod_TLDR`; one named `Pod TLDR`, the name before 0.7.1, works too; a Claude Code-only install can't serve it), polling the queue every 30 seconds, and adds, retries and deletes through the same tools. It can also summarize a transcript you paste, with Claude, and save it to the library. The first time it calls Pod TLDR, claude.ai asks you once to allow it.
 
 ## License
 

@@ -20,6 +20,10 @@ PAGE = PLUGIN / "page" / "index.html"
 SETUP = PLUGIN / "skills" / "library-setup" / "SKILL.md"
 SERVER_APP = ROOT / "server" / "src" / "summarizer_mcp" / "app.py"
 
+# The connector's name in claude.ai: the plugin's own, then the one it had before 0.7.1, which some
+# accounts still have.
+CONNECTOR_NAMES = ["Pod_TLDR", "Pod TLDR"]
+
 
 def page_script() -> str:
     html = PAGE.read_text(encoding="utf-8")
@@ -48,8 +52,10 @@ def server_tools() -> set[str]:
 def test_page_calls_only_declared_tools():
     caps = declared_capabilities()
     servers = caps["mcp"]["servers"]
-    assert [s["server"] for s in servers] == ["Pod TLDR"]
+    assert [s["server"] for s in servers] == CONNECTOR_NAMES
     declared = set(servers[0]["tools"])
+    # The same server under its two names, so the page may need any tool under either.
+    assert all(s["tools"] == servers[0]["tools"] for s in servers)
     used = page_tools()
     assert used, "found no tool calls in the page"
     assert used <= declared, f"page calls undeclared tools: {sorted(used - declared)}"
@@ -64,11 +70,12 @@ def test_declared_tools_exist_on_the_server():
 
 
 def test_page_uses_the_connector_name_the_plugin_and_setup_give():
-    assert 'var SERVER = "Pod TLDR";' in page_script()
+    names = re.search(r"var SERVERS = (\[[^\]]*\]);", page_script())
+    assert names and json.loads(names.group(1)) == CONNECTOR_NAMES
     setup = re.sub(r"[\s>]+", " ", SETUP.read_text(encoding="utf-8"))
-    assert "named exactly `Pod TLDR`" in setup
+    assert f"named exactly `{CONNECTOR_NAMES[0]}`" in setup
     servers = json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))
-    assert list(servers["mcpServers"]) == ["Pod TLDR"]
+    assert list(servers["mcpServers"]) == CONNECTOR_NAMES[:1]
 
 
 def test_page_has_no_artifact_store_or_cloud_trigger():
@@ -142,6 +149,102 @@ def test_reinstall_revokes_the_earlier_token_only_after_a_good_install():
 def _function(js: str, name: str) -> str:
     start = js.index(f"async function {name}(")
     return js[start : js.index("\n  }\n", start) + 4]
+
+
+def _tools(name: str, status: str = "unknown", tools: int = 1) -> dict:
+    return {"server": name, "authStatus": status, "tools": [{}] * tools}
+
+
+NEW, OLD = CONNECTOR_NAMES
+# What each connector answers ("ok", or an error code), what listTools gives (None: it rejects), then
+# the names the page calls in order, the name it keeps, and the error it shows.
+CONNECTORS = {
+    "new install, not asked yet": (
+        {NEW: "ok", OLD: "server_not_connected"},
+        [_tools(NEW), _tools(OLD)],
+        ([NEW], NEW, None),
+    ),
+    "older connector, not asked yet": (
+        {NEW: "server_not_connected", OLD: "ok"},
+        [_tools(NEW), _tools(OLD)],
+        ([NEW, OLD], OLD, None),
+    ),
+    "older connector, allowed before": (
+        {NEW: "server_not_connected", OLD: "ok"},
+        [_tools(NEW), _tools(OLD, "connected")],
+        ([OLD], OLD, None),
+    ),
+    "older connector, no list": (
+        {NEW: "server_not_connected", OLD: "ok"},
+        None,
+        ([NEW, OLD], OLD, None),
+    ),
+    "both, the older one signed out": (
+        {NEW: "ok", OLD: "needs_reauth"},
+        [_tools(OLD, "needs_reauth"), _tools(NEW, "connected")],
+        ([NEW], NEW, None),
+    ),
+    "only the older one, signed out": (
+        {NEW: "server_not_connected", OLD: "needs_reauth"},
+        [_tools(OLD, "needs_reauth")],
+        ([OLD, NEW], OLD, "needs_reauth"),
+    ),
+    "neither": (
+        {NEW: "server_not_connected", OLD: "server_not_connected"},
+        [],
+        ([NEW, OLD], NEW, "server_not_connected"),
+    ),
+    "two older ones, not chosen yet": (
+        {NEW: "server_not_connected", OLD: "selection_required"},
+        [_tools(OLD, tools=0)],
+        ([OLD], OLD, "selection_required"),
+    ),
+    "the viewer said no": (
+        {NEW: "not_in_manifest", OLD: "ok"},
+        [_tools(NEW), _tools(OLD)],
+        ([NEW], NEW, "not_in_manifest"),
+    ),
+}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+@pytest.mark.parametrize("case", CONNECTORS)
+def test_page_finds_the_connector_under_either_name(case):
+    answers, listed, (called, kept, error) = CONNECTORS[case]
+    js = page_script()
+    call = js[js.index("function call(tool") :]
+    call = call[: call.index("\n  }\n") + 4]
+    harness = (
+        f"var SERVERS = {json.dumps(CONNECTOR_NAMES)}, SERVER = SERVERS[0], PAGE_SIZE = 50;\n"
+        f"var answers = {json.dumps(answers)}, listed = {json.dumps(listed)}, calls = [], finding;\n"
+        "function payloadOf(r) { return r.payload; }\n"
+        "var mcp = {\n"
+        "  listTools: async function () { if (!listed) throw {code: 'x'}; return {servers: listed}; },\n"
+        "  callTool: async function (server, tool) {\n"
+        "    calls.push([server, tool]);\n"
+        "    if (answers[server] !== 'ok') throw {code: answers[server]};\n"
+        "    return {payload: {entries: []}};\n"
+        "  }};\n"
+        + call
+        + _function(js, "serverNames")
+        + _function(js, "firstRead")
+        + "\n(async function () {\n"
+        "  var error = null, first = firstRead();\n"
+        "  finding = first.catch(function () {});\n"
+        # A link pasted before the name is known must go to the name that is found.
+        "  var early = call('enqueue', {}).catch(function () {});\n"
+        "  try { await first; } catch (e) { error = e.code; }\n"
+        "  await early;\n"
+        "  var reads = calls.filter(function (c) { return c[1] === 'list_library'; });\n"
+        "  var adds = calls.filter(function (c) { return c[1] === 'enqueue'; });\n"
+        "  console.log(JSON.stringify([reads.map(function (c) { return c[0]; }), SERVER, error, adds]));\n"
+        "})();\n"
+    )
+    out = subprocess.run(
+        ["node", "-e", harness], capture_output=True, text=True, timeout=30
+    )
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [called, kept, error, [[kept, "enqueue"]]]
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
