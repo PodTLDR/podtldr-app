@@ -7,7 +7,7 @@ Product claims were first checked against the repo on 2026-12-06, reviewed again
 Changes on 2026-12-11, so answer engines (ChatGPT, Claude, Gemini, Perplexity, Google's AI answers) describe Pod TLDR correctly. They follow steps 5 and 6 of OpenSEO's AEO playbook (openseo.so/library/ai-visibility/aeo-playbook): answer what it is, who it's for, what it costs and how it compares near the top, keep the facts in plain text, and let AI search crawlers in.
 
 - Podcasts shipped, so the "Podcasts are next" strip is gone, and every "video" claim that holds for podcasts too now says so. The strip now announces podcasts.
-- "Free" now holds for podcasts too. An episode whose feed has no transcript is transcribed on the user's own computer at no cost, or with their own speech-to-text key.
+- "Free" now holds for podcasts too. An episode whose feed has no transcript is transcribed on the user's own computer at no cost.
 - The hero has a one-sentence definition under the headline: what Pod TLDR is, what it gives you and who it's for. This reverses the 2026-12-08 "no blurb" choice. The headline is a promise and doesn't say what the product is, and answer engines quote the opening text of a page.
 - The page title, meta description and Open Graph tags say what Pod TLDR is, and name YouTube, podcasts and Claude.
 - A new section, "Why not paste the transcript into Claude yourself?", makes the case against the obvious alternative. It names no other product.
@@ -21,7 +21,7 @@ Changes in the 2026-12-08 review:
 - The hero rotates three sample summaries (HTML/CSS, generic made-up channels), one per verdict. The first shows a clickbait title struck through, then what Pod TLDR says it's really about; the other two have plain titles. "See a sample summary" scrolls to them.
 - Under the headline there is no blurb, just two highlights: it's free (it runs on the user's own Claude plan; Pod TLDR charges nothing) and it works inside Claude.
 - Page order: hero, What you get, How it works, Install, then Why I built this last.
-- "No new subscription" applies to YouTube only. Podcast episodes without a feed transcript will need the user's own speech-to-text key, so the page doesn't claim it for podcasts.
+- "No new subscription" applies to YouTube only. Podcast episodes without a feed transcript need speech-to-text set up on the user's computer (a one-time model download), so the page doesn't claim it for podcasts.
 - "Works wherever you use Claude" became "claude.ai, the desktop app and Claude Code", with the exact install steps.
 - The coming-soon strip drops ChatGPT.
 
@@ -122,7 +122,7 @@ Opens with: **Summarizing runs in Claude Code**, which reads transcripts on your
 Just before Why I built this. Plain answers to what people (and AI assistants) ask about Pod TLDR itself. Where each part runs is not repeated here; Install says it.
 
 **Is Pod TLDR free?**
-Yes. Pod TLDR charges nothing. Claude writes each summary, so it counts toward your own Claude plan's usage. A podcast episode whose feed has no transcript needs speech-to-text. That runs free on your own computer, but more slowly (about 9 minutes for an hour of audio on a laptop CPU). Or you can use your own Groq API key, at about $0.04 per hour of audio.
+Yes. Pod TLDR charges nothing. Claude writes each summary, so it counts toward your own Claude plan's usage. A podcast episode whose feed has no transcript needs speech-to-text. That runs free on your own computer, and takes about 9 minutes for an hour of audio on a laptop CPU.
 
 **Which links work?**
 YouTube videos (including youtu.be links, Shorts and live streams), podcast RSS feeds, episode audio links (.mp3, .m4a and the like) and Apple Podcasts episode links. An Apple Podcasts link works when the show has a public feed. Episodes that exist only inside Apple Podcasts can't be summarized.

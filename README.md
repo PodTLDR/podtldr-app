@@ -23,7 +23,7 @@ Upgrading from 0.3: the plugin was `youtube-summarizer` in the `youtube-tools` m
 
 - `/summarize <link>`, or paste a link and ask for a summary: summarizes the video or episode and saves it to your library. It takes YouTube links, podcast RSS feeds, episode audio links (`.mp3`, `.m4a`, …) and Apple Podcasts episode links.
 - Paste links on the library page to queue them, then run `/run-queue` in Claude Code (or let `/library-setup` turn on the queue watcher, which runs it for you when links are waiting) to summarize the queue, up to 5 links per run. Transcripts are fetched on your own computer.
-- Podcast episodes use the feed's own transcript when it has one. Otherwise they need speech-to-text, either on your own computer (free, no key) or with your own Groq or Alibaba Cloud key; `/library-setup` asks which. The [plugin README](plugins/pod-tldr/README.md#podcasts) has the details.
+- Podcast episodes use the feed's own transcript when it has one. Otherwise they need speech-to-text, which runs free on your own computer once you set it up; `/library-setup` asks whether you want it. The [plugin README](plugins/pod-tldr/README.md#podcasts) has the details.
 
 Details are in the [plugin README](plugins/pod-tldr/README.md).
 
