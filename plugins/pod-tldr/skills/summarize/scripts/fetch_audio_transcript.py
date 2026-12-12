@@ -13,6 +13,9 @@
 """Fetch a podcast episode's transcript as timestamped text.
 
 Usage: fetch_audio_transcript.py <episode> [--lang zh] [--max-chars N] [--no-model-download]
+       fetch_audio_transcript.py <episode> --no-local   (exit 6 with the audio link
+                                                     instead of local speech-to-text)
+       fetch_audio_transcript.py <episode> --import FILE --via SERVICE
        fetch_audio_transcript.py <feed URL>             (lists the feed's episodes)
        fetch_audio_transcript.py --prepare-local        (installs local speech-to-text now)
 
@@ -34,6 +37,18 @@ Where the transcript comes from, in order:
      model. See "Local speech-to-text" below.
   3. A plain-text or HTML transcript from the feed, without timestamps, when
      speech-to-text is not set up.
+
+A speech-to-text connector the user added in Claude (AssemblyAI, Scriptivox,
+transcribe.so, ...) can stand in for step 2: the skill runs this script with
+--no-local first, which prints the header and the episode's `Audio URL` and
+exits with code 6 instead of running Whisper. Claude gives that link to the
+connector; this script never calls it and never sees its key. The connector's
+result, as Claude Code saved it (its tool-results folder, or
+~/.cache/pod-tldr/imports/), then comes back with
+`--import <file> --via <service>`, and is printed like any other transcript:
+JSON with timed segments (AssemblyAI's `speakers`/`utterances`,
+transcribe.so's `segments`, ...), SRT or WebVTT. Only files in those two
+places are read.
 
 This script only ever sends GET requests, to the podcast's own hosts, and reads
 no API key. (Installing faster-whisper and its model is done by uv and
@@ -60,7 +75,8 @@ unattended run never starts a 0.5-1.6 GB download).
 
 Exit codes: 0 done, 1 failed, 2 a feed URL without an episode (the episodes
 are listed), 4 speech-to-text not set up (or faster-whisper missing),
-5 local speech-to-text not finished yet: run the same command again.
+5 local speech-to-text not finished yet: run the same command again,
+6 (--no-local) the episode needs speech-to-text: its audio link is printed.
 
 Everything but speech-to-text uses only the standard library, on any Python 3.9+.
 Local speech-to-text needs faster-whisper: if this Python cannot import it and
@@ -91,7 +107,14 @@ from email.utils import parsedate_to_datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fetch_transcript import child_env, merge, transcript_dir, ts  # noqa: E402
 
-EXIT_FAILED, EXIT_PICK, EXIT_NO_STT, EXIT_AGAIN = 1, 2, 4, 5
+EXIT_FAILED, EXIT_PICK, EXIT_NO_STT, EXIT_AGAIN, EXIT_NEEDS_STT = 1, 2, 4, 5, 6
+IMPORT_MAX = 20 * 1024 * 1024
+# How --via names appear in the header; any other short name is shown as given.
+STT_SERVICES = {
+    "assemblyai": "AssemblyAI",
+    "scriptivox": "Scriptivox",
+    "transcribe.so": "transcribe.so",
+}
 USER_AGENT = "pod-tldr/1.0 (+https://podtldr.app)"
 FEED_MAX = 32 * 1024 * 1024
 TRANSCRIPT_MAX = 10 * 1024 * 1024
@@ -543,6 +566,198 @@ def feed_transcript(transcripts, timed):
         if len(segs) >= 3:
             return segs, kind, t.get("language")
     return None
+
+
+# ---------------------------------------------------------------- connector results
+
+
+def import_dirs():
+    """Where --import may read from: Claude Code's saved tool results, and our own folder."""
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR")
+    claude = (
+        cfg
+        if cfg and os.path.isabs(cfg)
+        else os.path.join(os.path.expanduser("~"), ".claude")
+    )
+    return (
+        os.path.realpath(os.path.join(claude, "projects")),
+        os.path.realpath(
+            os.path.join(os.path.expanduser("~"), ".cache", "pod-tldr", "imports")
+        ),
+    )
+
+
+def import_path_ok(path):
+    """Only a saved tool result (…/projects/…/tool-results/<file>) or a file in ours."""
+    real = os.path.realpath(path)
+    projects, ours = import_dirs()
+    if os.path.dirname(real) == ours:
+        return True
+    return (
+        real.startswith(projects + os.sep)
+        and os.path.basename(os.path.dirname(real)) == "tool-results"
+    )
+
+
+def _unwrap(data):
+    """The connector's own JSON, out of the MCP content blocks it may be saved in."""
+    for _ in range(4):
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except ValueError:
+                return data
+            continue
+        blocks = data.get("content") if isinstance(data, dict) else data
+        if (
+            isinstance(blocks, list)
+            and blocks
+            and all(isinstance(b, dict) and b.get("type") == "text" for b in blocks)
+        ):
+            data = "".join(str(b.get("text") or "") for b in blocks)
+            continue
+        return data
+    return data
+
+
+# Start-time fields and what they count in (None: decided from the values).
+_START_KEYS = (
+    ("start_seconds", 1),
+    ("startTime", 1),
+    ("start_time", 1),
+    ("start_ms", 1000),
+    ("startMs", 1000),
+    ("start", None),
+)
+_SEGMENT_LISTS = ("utterances", "speakers", "segments", "cues", "paragraphs")
+
+
+def _text_of(x):
+    t = x.get("text") if isinstance(x.get("text"), str) else x.get("body")
+    return t if isinstance(t, str) else None
+
+
+def _start_key(x):
+    return next((k for k, _ in _START_KEYS if isinstance(x.get(k), (int, float))), None)
+
+
+def _segment_list(data, depth=0):
+    if depth > 5:
+        return None
+    if isinstance(data, list):
+        items = [x for x in data if isinstance(x, dict)]
+        if items and _text_of(items[0]) is not None and _start_key(items[0]):
+            return items
+        return None
+    if isinstance(data, dict):
+        keys = [k for k in _SEGMENT_LISTS if k in data] + [
+            k for k in data if k not in _SEGMENT_LISTS
+        ]
+        for k in keys:
+            if isinstance(data[k], (dict, list)):
+                found = _segment_list(data[k], depth + 1)
+                if found:
+                    return found
+    return None
+
+
+def _speaker_label(s):
+    s = str(s).strip()
+    return f"Speaker {s}" if len(s) <= 2 else s
+
+
+def segments_from_items(items, via):
+    key = _start_key(items[0])
+    scale = dict(_START_KEYS)[key]
+    starts = [x.get(key) for x in items if isinstance(x.get(key), (int, float))]
+    if scale is None:
+        # AssemblyAI counts milliseconds; elsewhere whole numbers past 10 hours are too.
+        ints = all(isinstance(v, int) for v in starts)
+        scale = 1000 if via == "assemblyai" or (ints and max(starts) > 36000) else 1
+    out, last = [], None
+    for x in items:
+        text, start = _text_of(x), x.get(key)
+        if not text or not isinstance(start, (int, float)):
+            continue
+        text = " ".join(text.split())
+        sp = x.get("speaker")
+        if isinstance(sp, (str, int)) and str(sp).strip() and sp != last:
+            text = f"{_speaker_label(sp)}: {text}"
+            last = sp
+        if text:
+            out.append((start / scale, text))
+    return out
+
+
+def _untimed(text):
+    out = []
+    for para in plain_text(text, False):
+        while len(para) > 1500:
+            cut = para.rfind(". ", 0, 1500)
+            cut = cut + 1 if cut > 200 else 1500
+            out.append((None, para[:cut].strip()))
+            para = para[cut:].strip()
+        if para:
+            out.append((None, para))
+    return out
+
+
+def parse_import(raw, via):
+    """(segments, language) from a connector's saved result, or raise Failed."""
+    data = _unwrap(raw)
+    lang = None
+    if isinstance(data, dict):
+        lang = next(
+            (
+                data[k]
+                for k in ("language_code", "language")
+                if isinstance(data.get(k), str)
+            ),
+            None,
+        )
+        status = data.get("status")
+        if isinstance(status, str) and status.lower() in (
+            "queued",
+            "processing",
+            "error",
+            "failed",
+        ):
+            raise Failed(
+                f"the saved result's status is {status!r}, not a finished transcript"
+            )
+    if isinstance(data, str):
+        segs = parse_cues(data) if "-->" in data else []
+    else:
+        items = _segment_list(data)
+        segs = segments_from_items(items, via) if items else []
+        if not segs and isinstance(data, dict) and isinstance(data.get("text"), str):
+            segs = _untimed(data["text"])
+    if not segs:
+        raise Failed(
+            "the file is not a transcript this script can read: give the "
+            "connector's JSON result with timed segments, or SRT or WebVTT"
+        )
+    return segs, lang if lang and len(lang) <= 12 else None
+
+
+def load_import(path, via):
+    if not import_path_ok(path):
+        raise Failed(
+            "--import reads only a result Claude Code saved (its tool-results "
+            "folder) or a file in ~/.cache/pod-tldr/imports/"
+        )
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(IMPORT_MAX + 1)
+    except OSError as e:
+        raise Failed(f"could not read {path}: {e.strerror}") from None
+    if len(raw) > IMPORT_MAX:
+        raise Failed("the saved result is over 20 MB")
+    return parse_import(raw.decode("utf-8", "replace"), via)
+
+
+def service_name(via):
+    return STT_SERVICES.get(via.lower(), via)
 
 
 # ---------------------------------------------------------------- local speech-to-text
@@ -1196,10 +1411,25 @@ def list_episodes(feed_url, feed, limit=20):
         print(f"   {episode_link(feed_url, e['guid'])}")
 
 
-def render(meta, segs, max_chars, key):
+def merge_turns(segs, window=20.0):
+    """Join short turns, but start a line at every turn 20 s or more past the line's start.
+
+    A connector's turns can be minutes long; merge() would print a turn's text
+    under the previous turn's time.
+    """
+    out = []
+    for t, text in segs:
+        if out and t - out[-1][0] < window:
+            out[-1] = (out[-1][0], out[-1][1] + " " + text)
+        else:
+            out.append((t, text))
+    return out
+
+
+def render(meta, segs, max_chars, key, turns=False):
     timed = segs and segs[0][0] is not None
     if timed:
-        lines = merge(segs)
+        lines = merge_turns(segs) if turns else merge(segs)
         body = [f"[{ts(t)}|{int(t)}s] {text}" for t, text in lines]
         duration = ts(lines[-1][0]) if lines else "?"
     else:
@@ -1313,6 +1543,29 @@ def run(a):
             raise Failed(
                 "the episode has no audio file and no usable transcript in the feed"
             )
+    if not (got and got[1] in TIMED_TYPES) and a.import_file:
+        segs, ilang = load_import(a.import_file, a.via)
+        meta.update(
+            source="speech_to_text",
+            language=ilang or language,
+            source_detail=f"{service_name(a.via)} speech-to-text, through its Claude connector",
+        )
+        render(meta, segs, a.max_chars, target, turns=True)
+        return
+    if not (got and got[1] in TIMED_TYPES) and a.no_local:
+        if not audio:
+            raise Failed("the episode has no audio file for speech-to-text")
+        print(f"Title: {meta.get('title') or '(unknown)'}")
+        print(f"Episode: {target}")
+        print(f"Audio URL: {audio}")
+        print(f"Language: {language or '(unknown)'}")
+        if meta.get("duration"):
+            print(f"Approx. duration: {ts(meta['duration'])}")
+        raise Failed(
+            "the feed has no timed transcript: transcribe the Audio URL with a "
+            "speech-to-text connector, then run again with --import",
+            EXIT_NEEDS_STT,
+        )
     if got:
         segs, kind, tlang = got
         timed = kind in TIMED_TYPES
@@ -1387,10 +1640,30 @@ def main(argv=None):
         default=None,
         help="the episode's language, e.g. en or zh (default: the feed's)",
     )
+    ap.add_argument(
+        "--no-local",
+        action="store_true",
+        help="no timed transcript in the feed: print the audio link and exit 6 "
+        "instead of running local speech-to-text",
+    )
+    ap.add_argument(
+        "--import",
+        dest="import_file",
+        metavar="FILE",
+        help="a speech-to-text connector's saved result for this episode",
+    )
+    ap.add_argument(
+        "--via",
+        help="the connector's service with --import: assemblyai, scriptivox, transcribe.so, ...",
+    )
     ap.add_argument("--max-chars", type=int, default=25000)
     a = ap.parse_args(argv)
     if not a.episode and not a.prepare_local:
         ap.error("give an episode, feed or audio link, or --prepare-local")
+    if a.import_file and not (
+        a.via and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}", a.via)
+    ):
+        ap.error("--import needs --via <service>, e.g. --via assemblyai")
     try:
         if a.prepare_local:
             prepare_local()

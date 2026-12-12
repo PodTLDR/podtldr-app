@@ -7,8 +7,9 @@ description: Summarize the links waiting in the user's Pod TLDR queue, up to 5 p
 
 The queue is on the Pod TLDR server. This run claims each waiting video or
 podcast episode, fetches its transcript here on the user's machine (for an
-episode with no transcript in its feed, with Whisper on this computer, if the
-user has set that up), writes the summary and saves it back.
+episode with no transcript in its feed, with the user's speech-to-text
+connector or with Whisper on this computer, whichever they have set up),
+writes the summary and saves it back.
 
 The library page's Summarize now button sends this session a small object
 from the page, `{"label": …, "request": "run_queue", "queued": n}`. It means
@@ -41,6 +42,18 @@ allowed that one command and no other shell command.
    download, and at the end tell the user to run `/library-setup` to
    download it.
 
+   The check's `connector:` line says which speech-to-text connector this run
+   may use for podcast episodes with no transcript in their feed:
+   - `connector: <service> <prefix>` (a queue watcher run): use that service's
+     tools, the ones whose names start with `<prefix>`, and no other
+     connector. Do not ask; the user chose this in `/library-setup`.
+   - `connector: none`: use no connector.
+   - `connector: ask` (the user started this run): if a speech-to-text
+     connector is in the session, ask once before the first episode that
+     needs it, as the `summarize` skill's "Speech-to-text connectors" part
+     says, and use the answer for the whole run. In a run nobody can answer
+     (a scheduled task), use no connector.
+
 1. Read `${CLAUDE_PLUGIN_ROOT}/reference/pod-tldr.md` and find the Pod TLDR
    tools as it describes. This skill needs `get_settings`, `claim_next`,
    `save_summary` and `fail_job`. Match them by suffix: in an interactive
@@ -65,6 +78,14 @@ allowed that one command and no other shell command.
       audio link), and add `--lang <entry.item.language>` when the language
       is set:
       `python3 ${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py "<platform_id>" --lang <language>`.
+      With a connector to use (step 0), add `--no-local` first and follow
+      the `summarize` skill's "Speech-to-text connectors" steps on exit code
+      6: start the job, wait, then run the script again with `--import
+      "<saved file>" --via <service>`. Never read the saved file yourself, and
+      in a watcher run never try a tool the step 0 prefix does not name. If
+      the connector fails, run the plain command (without `--no-local`) as
+      below; if that cannot transcribe either, `fail_job` with the
+      connector's reason, for example `error: "AssemblyAI: out of credit."`.
       Speech-to-text can take a few minutes for a long episode: run podcast
       commands with the Bash tool's longest timeout (600000 ms). Exit code 5
       means speech-to-text is not finished yet (each run stops after

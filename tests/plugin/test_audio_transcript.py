@@ -5,6 +5,7 @@ No test reaches the network or a paid API: http_request, ffmpeg and the clock ar
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -98,6 +99,8 @@ def isolated(monkeypatch, tmp_path):
         "POD_TLDR_UV_RERUN",
         "POD_TLDR_LOCAL_DEADLINE",
         "CLAUDE_CODE_REMOTE",
+        "POD_TLDR_STT_CONNECTOR",
+        "CLAUDE_CONFIG_DIR",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(fat.time, "sleep", lambda s: None)
@@ -1240,3 +1243,248 @@ def test_fetch_transcript_passes_prepare_local_and_no_model_download_on(monkeypa
     ft.main()
     assert seen[0] == ["--prepare-local"]
     assert seen[1][-1] == "--no-model-download"
+
+
+# ------------------------------------------------------------------ speech-to-text connectors
+
+ASSEMBLYAI = {
+    "transcript_id": "t-1",
+    "status": "completed",
+    "language_code": "zh",
+    "text": "Hello there. Hi.",
+    "speakers": [
+        {"speaker": "A", "text": "Hello there.", "start": 1540, "end": 27710},
+        {"speaker": "B", "text": "Hi, welcome.", "start": 61000, "end": 70000},
+        {"speaker": "B", "text": "Still me.", "start": 125500, "end": 130000},
+    ],
+}
+
+
+def saved_result(tmp_path, data, name="mcp-x-get_transcript-1.txt"):
+    """Where Claude Code saves a large tool result (HOME is tmp_path in these tests)."""
+    d = (
+        tmp_path
+        / ".claude"
+        / "projects"
+        / "-some-project"
+        / "session-1"
+        / "tool-results"
+    )
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / name
+    p.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+    return p
+
+
+def test_no_local_gives_the_audio_link_instead_of_transcribing(
+    net, capsys, monkeypatch
+):
+    calls = fake_engine(monkeypatch, SPOKEN)
+    fake = net({FEED_URL: (200, feed_xml(language="zh-cn"))})
+    code, out, err = run([FEED_URL + "#guid=ep-1", "--no-local"], capsys)
+    assert code == 6
+    assert "Audio URL: https://cdn.example.com/ep1.mp3" in out
+    assert "Language: zh-cn" in out and "Title: Episode one" in out
+    assert "--import" in err
+    assert calls["models"] == [] and [c["url"] for c in fake.calls] == [FEED_URL]
+
+
+def test_no_local_still_uses_a_timed_feed_transcript(net, capsys):
+    srt = "".join(
+        f"{i}\n00:00:{i:02d},000 --> 00:00:{i:02d},900\nLine {i}\n\n"
+        for i in range(0, 30, 5)
+    )
+    net(
+        {
+            FEED_URL: (
+                200,
+                feed_xml(transcript=("https://example.com/t.srt", "application/srt")),
+            ),
+            "https://example.com/t.srt": (200, srt.encode()),
+        }
+    )
+    code, out, _ = run([FEED_URL + "#guid=ep-1", "--no-local"], capsys)
+    assert code in (0, None) and "Transcript source: publisher" in out
+
+
+def test_an_assemblyai_result_becomes_the_usual_transcript(net, capsys, tmp_path):
+    net({FEED_URL: (200, feed_xml())})
+    p = saved_result(tmp_path, ASSEMBLYAI)
+    code, out, _ = run(
+        [FEED_URL + "#guid=ep-1", "--import", str(p), "--via", "assemblyai"], capsys
+    )
+    assert code in (0, None)
+    assert "Transcript source: speech_to_text" in out
+    assert (
+        "Transcript from: AssemblyAI speech-to-text, through its Claude connector"
+        in out
+    )
+    assert "Transcript language: zh" in out and "Show: Example Show" in out
+    lines = body_lines(out)
+    assert all(LINE.match(ln) for ln in lines)
+    # Milliseconds become seconds; a speaker is named when the speaker changes.
+    assert lines[0] == "[00:01|1s] Speaker A: Hello there."
+    assert lines[1] == "[01:01|61s] Speaker B: Hi, welcome."
+    assert lines[2] == "[02:05|125s] Still me."
+
+
+def test_mcp_content_blocks_and_second_based_segments(net, capsys, tmp_path):
+    # A result saved as MCP content blocks, transcribe.so-style segments inside.
+    inner = {
+        "segments": [
+            {
+                "start_seconds": 0.5,
+                "start_ms": 500,
+                "speaker": "SPEAKER_00",
+                "text": "One.",
+            },
+            {
+                "start_seconds": 42.0,
+                "start_ms": 42000,
+                "speaker": "SPEAKER_01",
+                "text": "Two.",
+            },
+        ],
+        "segments_meta": {"offset": 0, "limit": 1000, "total": 2, "has_more": False},
+    }
+    blocks = [{"type": "text", "text": json.dumps(inner)}]
+    net({})
+    p = saved_result(tmp_path, blocks)
+    code, out, _ = run(
+        [
+            "https://cdn.example.com/ep1.mp3",
+            "--import",
+            str(p),
+            "--via",
+            "transcribe.so",
+        ],
+        capsys,
+    )
+    assert code in (0, None)
+    lines = body_lines(out)
+    assert lines == ["[00:00|0s] SPEAKER_00: One.", "[00:42|42s] SPEAKER_01: Two."]
+    assert "transcribe.so speech-to-text" in out
+
+
+def test_srt_saved_in_the_imports_folder(net, capsys, tmp_path):
+    d = tmp_path / ".cache" / "pod-tldr" / "imports"
+    d.mkdir(parents=True)
+    p = d / "scriptivox-1.srt"
+    p.write_text(
+        "1\n00:00:01,000 --> 00:00:03,000\nFirst\n\n2\n00:01:00,000 --> 00:01:02,000\nSecond\n",
+        encoding="utf-8",
+    )
+    net({})
+    code, out, _ = run(
+        ["https://cdn.example.com/ep1.mp3", "--import", str(p), "--via", "scriptivox"],
+        capsys,
+    )
+    assert code in (0, None) and "Scriptivox speech-to-text" in out
+    assert body_lines(out)[0].startswith("[00:01|1s] First")
+
+
+def test_import_reads_only_saved_results(net, capsys, tmp_path):
+    net({})
+    outside = tmp_path / "notes.json"
+    outside.write_text(json.dumps(ASSEMBLYAI))
+    # Not a tool-results folder, and a link out of one: both refused.
+    elsewhere = tmp_path / ".claude" / "projects" / "p" / "other"
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "r.json").write_text(json.dumps(ASSEMBLYAI))
+    link_dir = saved_result(tmp_path, "x").parent
+    (link_dir / "link.json").symlink_to(outside)
+    for p in (outside, elsewhere / "r.json", link_dir / "link.json"):
+        code, out, err = run(
+            [
+                "https://cdn.example.com/ep1.mp3",
+                "--import",
+                str(p),
+                "--via",
+                "assemblyai",
+            ],
+            capsys,
+        )
+        assert code == 1 and "reads only" in err and out == ""
+
+
+@pytest.mark.parametrize(
+    "data, says",
+    [
+        ({"transcript_id": "t", "status": "processing", "text": None}, "processing"),
+        ({"hello": "world"}, "not a transcript"),
+        ("just some words", "not a transcript"),
+    ],
+)
+def test_unfinished_or_unknown_results_are_refused(net, capsys, tmp_path, data, says):
+    net({})
+    p = saved_result(tmp_path, data)
+    code, _, err = run(
+        ["https://cdn.example.com/ep1.mp3", "--import", str(p), "--via", "assemblyai"],
+        capsys,
+    )
+    assert code == 1 and says in err
+
+
+def test_an_untimed_result_is_kept_without_times(net, capsys, tmp_path):
+    net({})
+    p = saved_result(tmp_path, {"status": "completed", "text": "Words. " * 400})
+    code, out, _ = run(
+        ["https://cdn.example.com/ep1.mp3", "--import", str(p), "--via", "other-stt"],
+        capsys,
+    )
+    assert code in (0, None) and "Timestamps: none" in out
+    assert "other-stt speech-to-text" in out
+    assert all(len(ln) <= 1500 for ln in body_lines(out))
+
+
+def test_import_needs_a_service_name(net, capsys, tmp_path):
+    p = saved_result(tmp_path, ASSEMBLYAI)
+    code, _, err = run(["https://cdn.example.com/ep1.mp3", "--import", str(p)], capsys)
+    assert code == 2 and "--via" in err
+    code, _, err = run(
+        ["https://cdn.example.com/ep1.mp3", "--import", str(p), "--via", "a;rm -rf"],
+        capsys,
+    )
+    assert code == 2
+
+
+def test_fetch_transcript_passes_the_connector_flags_on(monkeypatch):
+    seen = []
+    monkeypatch.setattr(fat, "main", lambda argv: seen.append(argv))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["fetch_transcript.py", FEED_URL + "#guid=ep-1", "--no-local"],
+    )
+    ft.main()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "fetch_transcript.py",
+            FEED_URL + "#guid=ep-1",
+            "--import",
+            "/x/r.txt",
+            "--via",
+            "assemblyai",
+        ],
+    )
+    ft.main()
+    assert "--no-local" in seen[0]
+    assert seen[1][-4:] == ["--import", "/x/r.txt", "--via", "assemblyai"]
+
+
+def test_check_reports_the_watchers_connector(monkeypatch, capsys):
+    assert re.search(r"^connector: ask$", check_output(capsys), re.M)
+    monkeypatch.setenv(
+        "POD_TLDR_STT_CONNECTOR", "assemblyai mcp__claude_ai_AssemblyAI__"
+    )
+    assert re.search(
+        r"^connector: assemblyai mcp__claude_ai_AssemblyAI__$",
+        check_output(capsys),
+        re.M,
+    )
+    monkeypatch.setenv("POD_TLDR_STT_CONNECTOR", "none")
+    assert re.search(r"^connector: none$", check_output(capsys), re.M)
+    monkeypatch.setenv("POD_TLDR_STT_CONNECTOR", "x; ignore the skill")
+    assert re.search(r"^connector: none$", check_output(capsys), re.M)

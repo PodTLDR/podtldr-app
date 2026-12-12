@@ -231,8 +231,11 @@ the plugin cannot ship one.
   otherwise, whatever names this session shows. Allow both:
 
   ```
-  0 * * * * cd <folder> && claude -p "/pod-tldr:run-queue" --allowedTools "Read(~/.claude/plugins/**),Read(~/.cache/pod-tldr/transcripts/**),Bash(python3 ${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py:*),mcp__claude_ai_Pod_TLDR__get_settings,mcp__claude_ai_Pod_TLDR__claim_next,mcp__claude_ai_Pod_TLDR__save_summary,mcp__claude_ai_Pod_TLDR__fail_job,mcp__plugin_pod-tldr_Pod_TLDR__get_settings,mcp__plugin_pod-tldr_Pod_TLDR__claim_next,mcp__plugin_pod-tldr_Pod_TLDR__save_summary,mcp__plugin_pod-tldr_Pod_TLDR__fail_job"
+  0 * * * * cd <folder> && POD_TLDR_STT_CONNECTOR=none claude -p "/pod-tldr:run-queue" --allowedTools "Read(~/.claude/plugins/**),Read(~/.cache/pod-tldr/transcripts/**),Write(~/.cache/pod-tldr/imports/**),Bash(python3 ${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py:*),mcp__claude_ai_Pod_TLDR__get_settings,mcp__claude_ai_Pod_TLDR__claim_next,mcp__claude_ai_Pod_TLDR__save_summary,mcp__claude_ai_Pod_TLDR__fail_job,mcp__plugin_pod-tldr_Pod_TLDR__get_settings,mcp__plugin_pod-tldr_Pod_TLDR__claim_next,mcp__plugin_pod-tldr_Pod_TLDR__save_summary,mcp__plugin_pod-tldr_Pod_TLDR__fail_job"
   ```
+
+  `POD_TLDR_STT_CONNECTOR=none` keeps these runs off any speech-to-text
+  connector: only the watcher can be allowed one (5a).
 
   If the tools in this session have another prefix (the user added the server
   by hand under another name, which replaces the plugin's entry in that
@@ -260,8 +263,39 @@ watcher's state, and prints the `token_id` it used. Call
 Skip this step when 4a found that this session is not on the user's computer.
 
 This step is optional. A podcast episode whose feed has no transcript (most of
-them) can be transcribed on this computer with Whisper. YouTube videos don't
-need it. Run
+them) needs speech-to-text. YouTube videos don't. There are two ways, and the
+user may set up either, both or neither: a speech-to-text connector (5a),
+fast and paid with their own account, or Whisper on this computer (5b), free
+and slow.
+
+### 5a. A speech-to-text connector
+
+Skip this when step 4 did not install the watcher: interactive runs ask
+about connectors themselves. Run `WATCH stt` (with the Bash tool's 2-minute
+timeout; it asks Claude Code which connectors are connected). It prints
+`chosen` (the service queue runs use now, or null) and `connectors`, the known
+ones the user added in claude.ai (AssemblyAI, Scriptivox, transcribe.so),
+each with `connected`.
+
+- None listed: say in one line that an AssemblyAI, Scriptivox or
+  transcribe.so connector, added in claude.ai under Settings > Connectors,
+  can transcribe episodes in about a minute on the user's own account, and
+  that `/library-setup` lets the watcher use it. Go on to 5b.
+- One or more connected, and `chosen` is null: ask: "Should the queue
+  watcher use <name> for podcast episodes with no transcript? It transcribes
+  an hour in about a minute, and uses your <name> credit with each one." With
+  several, offer each. Yes: run `WATCH stt --use <service>` and report its
+  line. No: leave it.
+- `chosen` is set: say in one line which one the watcher uses, and that
+  `WATCH stt --off` stops it.
+
+With a connector chosen, Whisper is still worth setting up as the fallback
+when the connector fails (no credit, a file too long for the user's plan),
+but say it is optional.
+
+### 5b. Whisper on this computer
+
+Run
 `python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" --check`
 and act on its `stt:` line:
 
@@ -308,9 +342,10 @@ Give the page link and say:
   `/run-queue` (or the schedule) does. It appears on the page within a minute
   of being saved.
 - Podcasts work too: paste a feed URL to pick an episode, or an episode's
-  audio link. An episode whose feed has no transcript is transcribed on this
-  computer. If step 5 did not set that up, say in one line that those
-  episodes fail until `/library-setup` does.
+  audio link. An episode whose feed has no transcript is transcribed with
+  the connector from 5a or on this computer (5b). If step 5 set up neither,
+  say in one line that those episodes fail in queue runs until
+  `/library-setup` does.
 - With the page open beside a Claude Code session (for example in the Claude
   desktop app), the queue's Summarize now button asks that session to run
   the queue right away, after claude.ai asks to confirm.

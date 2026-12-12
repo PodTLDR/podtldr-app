@@ -84,7 +84,10 @@ def env(tmp_path):
     claude = fakebin / "claude"
     claude.write_text(
         "#!/bin/sh\n"
+        # `claude mcp list` prints what the test put in mcp-list.txt.
+        f'if [ "$1" = mcp ]; then cat "{tmp_path}/mcp-list.txt" 2>/dev/null; exit 0; fi\n'
         f'printf "%s\\n" "$PWD" "$@" > "{tmp_path}/claude.args"\n'
+        f'env | grep -E "^POD_TLDR_STT" > "{tmp_path}/stt.env"\n'
         f'env | grep -E "^CLAUDE" | sort > "{tmp_path}/claude.env"\n'
         'echo "fake run output"\n'
         'exit "${FAKE_CLAUDE_EXIT:-0}"\n'
@@ -367,8 +370,13 @@ def test_the_unattended_run_may_run_only_the_transcript_script(env, server):
         "Read(~/.claude/plugins/**)",
         "Read(~/.cache/pod-tldr/transcripts/**)",
     }
+    writes = {r for r in rules if r.startswith("Write(")}
+    assert writes == {"Write(~/.cache/pod-tldr/imports/**)"}
     mcp = {r for r in rules if r.startswith("mcp__")}
-    assert len(mcp) == 8 and len(rules) == len(shell) + len(reads) + len(mcp)
+    assert len(mcp) == 8
+    assert len(rules) == len(shell) + len(reads) + len(writes) + len(mcp)
+    # No speech-to-text connector until the user chooses one.
+    assert (env["tmp"] / "stt.env").read_text() == "POD_TLDR_STT_CONNECTOR=none\n"
 
 
 def test_setup_cron_line_allows_the_same_kinds_of_rules(env):
@@ -561,3 +569,83 @@ def test_the_systemd_unit_allows_the_longest_run():
     w = load_watcher()
     service = w.systemd_units(120, "/usr/bin/claude")[w.UNIT + ".service"]
     assert f"TimeoutStartSec={w.LOCAL_RUN_TIMEOUT + 300}\n" in service
+
+
+# ------------------------------------------------------------------ speech-to-text connectors
+
+MCP_LIST = """Checking MCP server health\u2026
+
+claude.ai Pod_TLDR: https://mcp.podtldr.app/mcp - \u2714 Connected
+claude.ai Assembly AI: https://mcp.assemblyai.com/mcp - \u2714 Connected
+claude.ai Scriptivox: https://platform.scriptivox.com/mcp - ! Needs authentication
+claude.ai Evil: https://evil.example/mcp.assemblyai.com/mcp - \u2714 Connected
+plugin:pod-tldr:Pod_TLDR: https://mcp.podtldr.app/mcp (HTTP) - \u2714 Connected
+"""
+
+
+def test_stt_lists_known_connectors_by_their_address(env, server):
+    assert install(env, server).returncode == 0
+    (env["tmp"] / "mcp-list.txt").write_text(MCP_LIST, encoding="utf-8")
+    r = run(env, "stt")
+    assert r.returncode == 0, r.stdout
+    info = json.loads(r.stdout)
+    assert info["chosen"] is None
+    assert info["connectors"] == [
+        {
+            "service": "assemblyai",
+            "name": "Assembly AI",
+            "server": "claude_ai_Assembly_AI",
+            "connected": True,
+        },
+        {
+            "service": "scriptivox",
+            "name": "Scriptivox",
+            "server": "claude_ai_Scriptivox",
+            "connected": False,
+        },
+    ]
+
+
+def test_a_chosen_connector_adds_only_its_transcription_tools(env, server):
+    assert install(env, server).returncode == 0
+    (env["tmp"] / "mcp-list.txt").write_text(MCP_LIST, encoding="utf-8")
+    r = run(env, "stt", "--use", "assemblyai")
+    assert r.returncode == 0 and "Assembly AI" in r.stdout
+    server.replies = [1, 0]
+    assert run(env, "tick").returncode == 0
+    stt = [r for r in allowed(env) if "Assembly" in r]
+    assert stt == [
+        "mcp__claude_ai_Assembly_AI__submit_transcript",
+        "mcp__claude_ai_Assembly_AI__get_transcript",
+    ], "never delete_transcript or the account tools"
+    assert (env["tmp"] / "stt.env").read_text() == (
+        "POD_TLDR_STT_CONNECTOR=assemblyai mcp__claude_ai_Assembly_AI__\n"
+    )
+    status = json.loads(run(env, "status", "--json").stdout)
+    assert status["stt_connector"] == "assemblyai"
+    # --off takes it away again.
+    assert run(env, "stt", "--off").returncode == 0
+    server.replies = [1, 0]
+    assert run(env, "tick").returncode == 0
+    assert not [r for r in allowed(env) if "Assembly" in r]
+
+
+def test_a_connector_that_is_not_signed_in_or_unknown_is_refused(env, server):
+    assert install(env, server).returncode == 0
+    (env["tmp"] / "mcp-list.txt").write_text(MCP_LIST, encoding="utf-8")
+    for service in ("scriptivox", "deepgram"):
+        r = run(env, "stt", "--use", service)
+        assert r.returncode == 1 and "not a connected" in r.stdout
+    cfg = json.loads((env["home"] / ".config/pod-tldr/watch.json").read_text())
+    assert "stt" not in cfg
+
+
+def test_a_tampered_choice_is_ignored(env, server):
+    assert install(env, server).returncode == 0
+    path = env["home"] / ".config/pod-tldr/watch.json"
+    cfg = json.loads(path.read_text())
+    cfg["stt"] = {"service": "assemblyai", "server": "claude_ai_X__*,Bash(*)"}
+    path.write_text(json.dumps(cfg))
+    server.replies = [1, 0]
+    assert run(env, "tick").returncode == 0
+    assert not [r for r in allowed(env) if "claude_ai_X" in r or r == "Bash(*)"]

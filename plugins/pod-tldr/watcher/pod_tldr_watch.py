@@ -7,6 +7,7 @@ Usage:
   pod_tldr_watch.py tick
   pod_tldr_watch.py check
   pod_tldr_watch.py status [--json]
+  pod_tldr_watch.py stt [--use SERVICE | --off]
   pod_tldr_watch.py uninstall
 
 A timer runs `tick` every couple of minutes. Each tick asks the Pod TLDR server
@@ -25,6 +26,13 @@ The headless run reads transcripts, which are untrusted text, with nobody
 watching. So it may run exactly one command, the plugin's own transcript
 script, and read only the plugin's files and the folder that script writes
 long transcripts to; it never gets a general shell.
+
+`stt` lists the speech-to-text connectors the user has added in claude.ai
+that this watcher knows (from `claude mcp list`), and `stt --use <service>`
+lets queue runs use one for podcast episodes with no transcript in their feed.
+Runs may then call only that connector's transcription tools (never its
+delete or account tools), and spend the user's credit with that service.
+`stt --off` stops that.
 
 Files (XDG_CONFIG_HOME and XDG_STATE_HOME are respected):
   ~/.config/pod-tldr/token          the device token, mode 0600
@@ -50,6 +58,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -69,19 +78,42 @@ LABEL = "app.podtldr.watch"
 SCRIPT_NAME = "pod_tldr_watch.py"
 
 # What the headless run may use without asking: the plugin's own files, the
-# folder fetch_transcript.py writes long transcripts to, that one script (and
-# nothing else through the shell), and the four queue tools under both names a
+# folder fetch_transcript.py writes long transcripts to, the folder a short
+# connector result is saved to, that one script (and nothing else through the
+# shell), and the four queue tools under both names a
 # headless run can see them by (the claude.ai connector's, and the plugin's own).
 QUEUE_TOOLS = ("get_settings", "claim_next", "save_summary", "fail_job")
 BASE_RULES = (
     "Read(~/.claude/plugins/**)",
     "Read(~/.cache/pod-tldr/transcripts/**)",
+    # A short connector result comes back inline; the run saves it here for --import.
+    "Write(~/.cache/pod-tldr/imports/**)",
 )
 MCP_RULES = tuple(
     ["mcp__claude_ai_Pod_TLDR__" + t for t in QUEUE_TOOLS]
     + ["mcp__plugin_pod-tldr_Pod_TLDR__" + t for t in QUEUE_TOOLS]
 )
 TRANSCRIPT_SCRIPT = Path("skills", "summarize", "scripts", "fetch_transcript.py")
+# Speech-to-text connectors a queue run may use, by their MCP address's host, with
+# the tools it needs: start a job, wait for it, read the result. Nothing else.
+STT_CONNECTORS = {
+    "assemblyai": ("mcp.assemblyai.com", ("submit_transcript", "get_transcript")),
+    "scriptivox": (
+        "platform.scriptivox.com",
+        ("transcribe_url", "transcribe_status", "get_transcript", "export_transcript"),
+    ),
+    "transcribe.so": (
+        "transcribe.so",
+        (
+            "transcribe",
+            "waitForTranscription",
+            "getTranscriptionResult",
+            "getTranscript",
+            "getSubtitles",
+        ),
+    ),
+}
+SERVER_RE = re.compile(r"^claude_ai_[A-Za-z0-9_-]{1,64}$")
 RUN_PROMPT = "/pod-tldr:run-queue"
 # Every CLAUDE* variable is dropped from the child's environment: ones set by a
 # Claude session that ran `tick` by hand (CLAUDECODE, CLAUDE_CODE_*,
@@ -319,12 +351,66 @@ def transcript_scripts() -> list:
     return found
 
 
-def allowed_tools(scripts: list) -> str:
+def stt_choice(cfg: dict) -> tuple | None:
+    """(service, server) the user chose with `stt --use`, if it is still a known one."""
+    c = cfg.get("stt") if isinstance(cfg.get("stt"), dict) else {}
+    service, server = c.get("service"), c.get("server")
+    if (
+        service in STT_CONNECTORS
+        and isinstance(server, str)
+        and SERVER_RE.match(server)
+    ):
+        return service, server
+    return None
+
+
+def allowed_tools(scripts: list, stt: tuple | None = None) -> str:
     rules = list(BASE_RULES)
     for s in scripts:
         # Claude may quote the path or not; both forms run only this script.
         rules += [f"Bash(python3 {s}:*)", f'Bash(python3 "{s}":*)']
-    return ",".join(rules + list(MCP_RULES))
+    rules += list(MCP_RULES)
+    if stt:
+        service, server = stt
+        rules += [f"mcp__{server}__{t}" for t in STT_CONNECTORS[service][1]]
+    return ",".join(rules)
+
+
+def server_name(display: str) -> str:
+    """How a headless run names a claude.ai connector's tools: mcp__claude_ai_<name>__<tool>."""
+    return "claude_ai_" + re.sub(r"[^A-Za-z0-9_-]", "_", display.strip())
+
+
+def connected_stt(claude: str) -> list:
+    """The known speech-to-text connectors `claude mcp list` shows as connected."""
+    try:
+        p = subprocess.run(
+            [claude, "mcp", "list"],
+            cwd=str(state_dir()) if state_dir().is_dir() else None,
+            env=child_env(claude),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    found = []
+    for line in p.stdout.decode("utf-8", "replace").splitlines():
+        m = re.match(r"^claude\.ai (.+?): (https://\S+) - (.*)$", line.strip())
+        if not m:
+            continue
+        host = (urllib.parse.urlsplit(m.group(2)).hostname or "").lower()
+        for service, (h, _) in STT_CONNECTORS.items():
+            if host == h:
+                found.append(
+                    {
+                        "service": service,
+                        "name": m.group(1),
+                        "server": server_name(m.group(1)),
+                        "connected": "Connected" in m.group(3),
+                    }
+                )
+    return found
 
 
 def child_env(claude: str) -> dict:
@@ -361,12 +447,15 @@ def run_claude(cfg: dict) -> tuple:
             f"{claude_dir() / 'plugins'}; install the plugin for your user."
         )
     env = child_env(claude)
+    stt = stt_choice(cfg)
+    # fetch_transcript.py --check reports this, so the run knows which connector it may use.
+    env["POD_TLDR_STT_CONNECTOR"] = f"{stt[0]} mcp__{stt[1]}__" if stt else "none"
     limit = run_timeout()
     cwd = state_dir()
     cwd.mkdir(parents=True, exist_ok=True)
     try:
         p = subprocess.run(
-            [claude, "-p", RUN_PROMPT, "--allowedTools", allowed_tools(scripts)],
+            [claude, "-p", RUN_PROMPT, "--allowedTools", allowed_tools(scripts, stt)],
             cwd=str(cwd),
             env=env,
             stdin=subprocess.DEVNULL,
@@ -752,6 +841,7 @@ def status(args: argparse.Namespace) -> int:
         "interval_seconds": cfg.get("interval"),
         "claude": cfg.get("claude"),
         "token_id": cfg.get("token_id"),
+        "stt_connector": (stt_choice(cfg) or (None,))[0],
         "last_tick": state.get("last_tick"),
         "last_result": state.get("last_result"),
         "last_pending": state.get("last_pending"),
@@ -768,6 +858,53 @@ def status(args: argparse.Namespace) -> int:
         for k, v in info.items():
             print(f"{k}: {'-' if v is None else v}")
     return OK if installed else FAILED
+
+
+# ------------------------------------------------------------------ stt
+
+
+def stt(args: argparse.Namespace) -> int:
+    """List the known speech-to-text connectors; --use one for queue runs, or --off."""
+    if not config_path().exists():
+        print("The watcher is not installed. Run /library-setup first.")
+        return FAILED
+    cfg = load_config()
+    if args.off:
+        cfg.pop("stt", None)
+        _write_json(config_path(), cfg)
+        print("Queue runs will not use a speech-to-text connector.")
+        return OK
+    claude = cfg.get("claude") or shutil.which("claude")
+    if not claude or not os.path.exists(claude):
+        print("claude was not found; run /library-setup again.")
+        return NO_CLAUDE
+    found = connected_stt(claude)
+    if not args.use:
+        chosen = stt_choice(cfg)
+        print(
+            json.dumps(
+                {"chosen": chosen[0] if chosen else None, "connectors": found},
+                indent=2,
+            )
+        )
+        return OK
+    want = args.use.strip().lower()
+    match = next((c for c in found if c["service"] == want and c["connected"]), None)
+    if not match:
+        names = ", ".join(sorted(STT_CONNECTORS))
+        print(
+            f"{args.use!r} is not a connected speech-to-text connector here "
+            f"(known: {names}). Add it in claude.ai under Settings > Connectors, "
+            "sign in, then try again."
+        )
+        return FAILED
+    cfg["stt"] = {"service": match["service"], "server": match["server"]}
+    _write_json(config_path(), cfg)
+    print(
+        f"Queue runs will use {match['name']} for podcast episodes with no "
+        "transcript in their feed."
+    )
+    return OK
 
 
 # ------------------------------------------------------------------ main
@@ -793,6 +930,12 @@ def main(argv: list | None = None) -> int:
     sub.add_parser("check", help="ask the server once; never starts a run")
     s = sub.add_parser("status", help="show what is installed and the last check")
     s.add_argument("--json", action="store_true")
+    t = sub.add_parser(
+        "stt", help="list speech-to-text connectors; choose one for queue runs"
+    )
+    g = t.add_mutually_exclusive_group()
+    g.add_argument("--use", metavar="SERVICE", help=", ".join(sorted(STT_CONNECTORS)))
+    g.add_argument("--off", action="store_true")
     sub.add_parser("uninstall", help="remove the timer, the token file and the state")
     args = ap.parse_args(argv)
     return {
@@ -800,6 +943,7 @@ def main(argv: list | None = None) -> int:
         "tick": lambda _: tick(),
         "check": lambda _: check(),
         "status": status,
+        "stt": stt,
         "uninstall": uninstall,
     }[args.cmd](args)
 

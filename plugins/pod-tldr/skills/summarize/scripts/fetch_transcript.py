@@ -11,15 +11,18 @@ Usage: fetch_transcript.py <url-or-id> [--lang en,es] [--max-chars N]
 
 Any other link (a podcast episode, <feed URL>#guid=<guid>, an episode's audio
 file, or a feed URL to list) is handed to fetch_audio_transcript.py next to
-this file, so one command serves every platform. --lang and
---no-model-download pass through, and --prepare-local (install local
-speech-to-text and download its model now) goes to that script too.
+this file, so one command serves every platform. --lang,
+--no-model-download, --no-local, --import and --via pass through, and
+--prepare-local (install local speech-to-text and download its model now) goes
+to that script too.
 
 --check only says whether this machine can fetch transcripts: it exits 3 in a
 Claude Code cloud session (CLAUDE_CODE_REMOTE is set), where YouTube blocks
 the requests, and 0 otherwise. It fetches nothing. It also prints
 whether podcasts' speech-to-text is set up here: `stt: local`, `stt: local
-(model not downloaded)` or `stt: not set up`.
+(model not downloaded)` or `stt: not set up`; and which speech-to-text
+connector a queue watcher run may use: `connector: <service> <tool prefix>`,
+`connector: none`, or `connector: ask` outside the watcher.
 
 Long transcripts are written to ~/.cache/pod-tldr/transcripts/, one fixed
 place, so a headless run can be allowed to read exactly that folder.
@@ -277,6 +280,14 @@ def check():
         print("stt: local")
     else:
         print("stt: local (model not downloaded)")
+    # The queue watcher sets this for its runs: "<service> mcp__<server>__", or "none".
+    chosen = os.environ.get("POD_TLDR_STT_CONNECTOR", "").strip()
+    if not chosen:
+        print("connector: ask")
+    elif re.fullmatch(r"none|[a-z0-9.]{1,40} mcp__[A-Za-z0-9_-]{1,80}__", chosen):
+        print(f"connector: {chosen}")
+    else:
+        print("connector: none")
     sys.exit(0)
 
 
@@ -303,6 +314,9 @@ def main():
         action="store_true",
         help="podcasts only: fail instead of downloading the local speech model",
     )
+    ap.add_argument("--no-local", action="store_true", help="podcasts only")
+    ap.add_argument("--import", dest="import_file", help="podcasts only")
+    ap.add_argument("--via", help="podcasts only, with --import")
     ap.add_argument(
         "--max-chars",
         type=int,
@@ -319,6 +333,12 @@ def main():
         args = [a.video, "--max-chars", str(a.max_chars)]
         if a.no_model_download:
             args.append("--no-model-download")
+        if a.no_local:
+            args.append("--no-local")
+        if a.import_file:
+            args += ["--import", a.import_file]
+        if a.via:
+            args += ["--via", a.via]
         if a.lang:
             args += ["--lang", a.lang.split(",")[0].strip()]
         fetch_audio_transcript.main(args)
