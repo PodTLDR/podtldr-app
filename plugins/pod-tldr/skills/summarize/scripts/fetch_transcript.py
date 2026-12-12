@@ -298,8 +298,11 @@ def main():
         except Exception as e:  # noqa: BLE001
             errors.append(f"{backend.__name__}: {type(e).__name__}: {e}")
             result = None
-        if result:
+        if result and result[0]:
             break
+        if result:  # a track of empty captions: try the next backend
+            errors.append(f"{backend.__name__}: the caption track has no text")
+        result = None
 
     if result is None:
         sys.exit(

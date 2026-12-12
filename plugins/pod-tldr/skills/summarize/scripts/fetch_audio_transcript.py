@@ -124,6 +124,24 @@ PREPARE_BUDGET = 540
 AV_PINS = {(3, 9): "15.1.0", (3, 10): "17.1.0"}
 AV_PIN = "av==" + AV_PINS.get(sys.version_info[:2], "18.1.1")
 LOCAL_DEPS = f"{LOCAL_PIN} {AV_PIN}"
+# The install hint is for a separate virtual environment, which may run another
+# Python than this one, so it names every pin.
+LOCAL_DEPS_HINT = (
+    f"{LOCAL_PIN} with av==18.1.1 ("
+    + ", ".join(
+        f"av=={pin} on Python {major}.{minor}"
+        for (major, minor), pin in sorted(AV_PINS.items(), reverse=True)
+    )
+    + ")"
+)
+# Run with the user's Python before handing a run to it: exit 3 (and its version)
+# if it is too old for this script, 1 if it cannot import faster-whisper.
+ENGINE_PROBE = (
+    "import sys\n"
+    "if sys.version_info < (3, 9):\n"
+    "    print('%d.%d' % sys.version_info[:2]); sys.exit(3)\n"
+    "import faster_whisper\n"
+)
 RERUN_ENV = "POD_TLDR_LOCAL_RERUN"
 # A round past its deadline still finishes an episode with less than this many
 # seconds of audio left.
@@ -946,23 +964,41 @@ def local_python():
     return path
 
 
-def engine_installed():
-    """Whether this Python has faster-whisper, or the user set one that does."""
+def local_python_problem(python):
+    """None if that Python can run this script with faster-whisper, else why not."""
     try:
-        if importlib.util.find_spec("faster_whisper") or local_python():
-            return True
+        done = subprocess.run(
+            [python, "-c", ENGINE_PROBE], capture_output=True, text=True, timeout=120
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"{python} could not be run: {e}"
+    if done.returncode == 3:
+        return f"{python} is Python {done.stdout.strip()}, and this needs 3.9 or later"
+    if done.returncode:
+        lines = done.stderr.strip().splitlines()
+        return f"{python} cannot load it: {lines[-1] if lines else done.returncode}"
+    return None
+
+
+def engine_installed():
+    """Whether the user's Python (POD_TLDR_LOCAL_PYTHON) or this one has faster-whisper."""
+    try:
+        python = local_python()
+    except Failed:
+        python = None
+    if python and local_python_problem(python) is None:
+        return True
+    try:
+        return importlib.util.find_spec("faster_whisper") is not None
     except ValueError:  # already loaded, without a spec
         return True
-    except Failed:
-        pass
-    return False
 
 
 def missing_engine(detail=""):
     return Failed(
         "local speech-to-text needs the faster-whisper package, which is not installed"
         + (f" ({detail})" if detail else "")
-        + f". Install {LOCAL_DEPS} in a Python virtual environment, as "
+        + f". Install {LOCAL_DEPS_HINT} in a Python virtual environment, as "
         "https://github.com/SYSTRAN/faster-whisper#installation says, and put "
         "POD_TLDR_LOCAL_PYTHON=<full path of that environment's python> in "
         f"{keys_file()}",
@@ -995,21 +1031,33 @@ def load_engine(argv, deadline=None):
     else:
         if rerun or _engine_matches(faster_whisper):
             return faster_whisper
-    python = local_python()
-    if not python:
+    try:
+        python = local_python()
+        problem = python and local_python_problem(python)
+    except Failed:
+        if faster_whisper is None:
+            raise
+        python, problem = None, "POD_TLDR_LOCAL_PYTHON is not the full path of a Python"
+    if not python or problem:
         if faster_whisper is not None:
             print(
-                f"note: this Python's faster-whisper or PyAV is not the tested version "
+                (f"note: {problem}; " if problem else "note: ")
+                + "this Python's faster-whisper or PyAV is not the tested version "
                 f"({LOCAL_DEPS}); trying it anyway.",
                 file=sys.stderr,
             )
             return faster_whisper
-        raise missing_engine()
+        raise missing_engine(problem or "")
     sys.stderr.flush()
     env = dict(os.environ, **{RERUN_ENV: "1"})
     if deadline is not None:
         env[DEADLINE_ENV] = f"{time.time() + deadline - time.monotonic():.3f}"
     code = subprocess.call([python, os.path.abspath(__file__), *argv], env=env)
+    if code < 0:
+        # Stopped by a signal (out of memory, say): the setup was checked above.
+        raise Failed(
+            f"local speech-to-text with {python} was stopped by signal {-code}"
+        )
     if code not in (0, EXIT_FAILED, EXIT_NO_KEY, EXIT_AGAIN):
         # Not one of this script's own answers, so that Python itself failed.
         raise missing_engine(f"{python} stopped with exit code {code}")

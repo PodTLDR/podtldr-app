@@ -1147,13 +1147,15 @@ def no_engine(monkeypatch):
     monkeypatch.setitem(sys.modules, "faster_whisper", None)
 
 
-def set_local_python(monkeypatch, tmp_path):
-    """POD_TLDR_LOCAL_PYTHON names a file that stands in for the user's own Python."""
+def set_local_python(monkeypatch, tmp_path, problem=None):
+    """POD_TLDR_LOCAL_PYTHON names a file that stands in for the user's own Python,
+    which has faster-whisper unless a problem is given."""
     python = tmp_path / "venv" / "bin" / "python"
     python.parent.mkdir(parents=True)
     python.write_text("")
     python.chmod(0o755)
     monkeypatch.setenv("POD_TLDR_LOCAL_PYTHON", str(python))
+    monkeypatch.setattr(fat, "local_python_problem", lambda path: problem)
     return str(python)
 
 
@@ -1167,6 +1169,9 @@ def test_missing_faster_whisper_is_a_clear_failure(net, capsys, monkeypatch):
     assert code == 4
     assert "needs the faster-whisper package, which is not installed" in err
     assert "POD_TLDR_LOCAL_PYTHON=" in err and fat.LOCAL_PIN in err
+    # The hint is for another Python, so it names the PyAV pin for each.
+    for pin in ("18.1.1", *fat.AV_PINS.values()):
+        assert f"av=={pin}" in err
 
 
 @pytest.mark.parametrize("value", ["/nowhere/python", "python3"])
@@ -1275,6 +1280,69 @@ def test_a_local_python_that_fails_is_a_clear_failure(
     assert code == 4 and "stopped with exit code 2" in err
 
 
+def test_a_local_python_killed_by_a_signal_is_not_called_missing(
+    net, capsys, monkeypatch, tmp_path
+):
+    no_engine(monkeypatch)
+    set_local_python(monkeypatch, tmp_path)
+    monkeypatch.setattr(fat.subprocess, "call", lambda cmd, env: -9)
+    net(audio_routes()[1])
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code == 1 and "stopped by signal 9" in err
+    assert "not installed" not in err
+
+
+def test_a_local_python_without_faster_whisper_is_not_run(
+    net, capsys, monkeypatch, tmp_path
+):
+    no_engine(monkeypatch)
+    set_local_python(monkeypatch, tmp_path, problem="/v/python cannot load it: boom")
+    monkeypatch.setattr(
+        fat.subprocess, "call", lambda *a, **k: pytest.fail("must not rerun")
+    )
+    net(audio_routes()[1])
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code == 4 and "/v/python cannot load it: boom" in err
+
+
+@pytest.mark.parametrize("problem", [None, "/v/python cannot load it: boom"])
+def test_this_pythons_own_faster_whisper_is_the_fallback(
+    net, capsys, monkeypatch, tmp_path, problem
+):
+    # A bad POD_TLDR_LOCAL_PYTHON (a deleted venv, or one whose install failed)
+    # falls back to the faster-whisper this Python has, with a note.
+    fake_engine(monkeypatch, SPOKEN)
+    if problem:
+        set_local_python(monkeypatch, tmp_path, problem=problem)
+    else:
+        monkeypatch.setenv("POD_TLDR_LOCAL_PYTHON", str(tmp_path / "gone" / "python"))
+    sys.modules["faster_whisper"].__version__ = "0.9.0"
+    monkeypatch.setattr(
+        fat.subprocess, "call", lambda *a, **k: pytest.fail("must not rerun")
+    )
+    net(audio_routes()[1])
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    assert code in (0, None), err
+    assert "trying it anyway" in err
+    assert (problem or "not the full path of a Python") in err
+
+
+def test_the_probe_reports_a_python_without_faster_whisper():
+    problem = fat.local_python_problem(sys.executable)
+    assert problem.startswith(f"{sys.executable} cannot load it: ")
+    assert "faster_whisper" in problem
+
+
+def test_the_probe_reports_a_python_too_old(monkeypatch):
+    done = fat.subprocess.CompletedProcess([], 3, stdout="3.8\n", stderr="")
+    monkeypatch.setattr(fat.subprocess, "run", lambda *a, **k: done)
+    assert "is Python 3.8, and this needs 3.9 or later" in fat.local_python_problem("p")
+
+
+def test_the_probe_reports_a_python_that_cannot_run(tmp_path):
+    assert "could not be run" in fat.local_python_problem(str(tmp_path / "none"))
+
+
 def test_in_a_rerun_a_missing_faster_whisper_does_not_loop(net, capsys, monkeypatch):
     no_engine(monkeypatch)
     monkeypatch.setenv(fat.RERUN_ENV, "1")
@@ -1303,10 +1371,18 @@ def prepare(capsys):
     return run(["--prepare-local"], capsys)
 
 
-def test_check_reports_local_and_whether_the_model_is_there(monkeypatch, capsys):
+def test_check_reports_local_and_whether_the_model_is_there(
+    monkeypatch, capsys, tmp_path
+):
     monkeypatch.setenv("POD_TLDR_STT", "local")
     no_engine(monkeypatch)
     assert "stt: local (faster-whisper not installed)" in check_output(capsys)
+    # A Python the user set that has no faster-whisper does not count.
+    set_local_python(monkeypatch, tmp_path, problem="/v/python cannot load it")
+    assert "stt: local (faster-whisper not installed)" in check_output(capsys)
+    monkeypatch.setattr(fat, "local_python_problem", lambda path: None)
+    assert "stt: local (model not downloaded)" in check_output(capsys)
+    monkeypatch.delenv("POD_TLDR_LOCAL_PYTHON")
     fake_engine(monkeypatch, SPOKEN)
     assert "stt: local (model not downloaded)" in check_output(capsys)
     code, out, err = prepare(capsys)

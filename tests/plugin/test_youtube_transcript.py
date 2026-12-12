@@ -160,6 +160,40 @@ def test_a_certificate_problem_gets_a_hint(monkeypatch):
     assert "Install Certificates.command" in str(e.value.code)
 
 
+def test_an_empty_caption_track_falls_back_to_ytdlp(monkeypatch, capsys):
+    tried = []
+
+    def empty(vid, langs):
+        tried.append("api")
+        return [], "en", "manual"
+
+    def ytdlp(vid, langs):
+        tried.append("yt-dlp")
+        return [(0.0, "Hello from yt-dlp.")], "en", "manual"
+
+    monkeypatch.setattr(ft, "via_transcript_api", empty)
+    monkeypatch.setattr(ft, "via_ytdlp", ytdlp)
+    monkeypatch.setattr(ft, "fetch_metadata", lambda vid: {})
+    monkeypatch.setattr(ft, "fetch_page_facts", lambda vid: {})
+    monkeypatch.setattr(sys, "argv", ["fetch_transcript.py", VIDEO])
+    ft.main()
+    assert tried == ["api", "yt-dlp"]
+    assert "Hello from yt-dlp." in capsys.readouterr().out
+
+
+def test_empty_caption_tracks_everywhere_are_a_failure(monkeypatch):
+    def empty(vid, langs):
+        return [], "en", "manual"
+
+    empty.__name__ = "via_transcript_api"
+    monkeypatch.setattr(ft, "via_transcript_api", empty)
+    monkeypatch.setattr(ft, "via_ytdlp", lambda vid, langs: None)
+    monkeypatch.setattr(sys, "argv", ["fetch_transcript.py", VIDEO])
+    with pytest.raises(SystemExit) as e:
+        ft.main()
+    assert "via_transcript_api: the caption track has no text" in str(e.value.code)
+
+
 @pytest.mark.skipif(not hasattr(sys, "stdlib_module_names"), reason="needs Python 3.10")
 def test_the_scripts_import_only_the_standard_library():
     own = {"fetch_transcript", "fetch_audio_transcript", "youtube_transcript_api"}
