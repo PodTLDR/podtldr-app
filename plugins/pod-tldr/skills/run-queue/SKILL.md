@@ -105,10 +105,8 @@ allowed that one command and no other shell command.
       has no captions."). If it exited with code 4
       (speech-to-text is not ready), use `error: "No transcript in the feed,
       and speech-to-text isn't set up: run /library-setup, then queue this
-      again."`. If its message says faster-whisper is missing, use
-      `error: "Speech-to-text needs uv: install it from
-      https://docs.astral.sh/uv/."`. Never run `--prepare-local` in a queue
-      run: it downloads a large model.
+      again."`. Never run `--prepare-local` in a queue run: it downloads a
+      large model.
       Go on to the next one.
    6. Write the summary as `pod-tldr.md` describes, following the `summarize`
       skill's guidelines (step 2 of `${CLAUDE_PLUGIN_ROOT}/skills/summarize/SKILL.md`).

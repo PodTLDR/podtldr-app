@@ -304,20 +304,22 @@ Run
 and act on its `stt:` line:
 
 - `stt: local`: it is set up. Go to step 6.
-- `stt: local (model not downloaded)`: the user chose it before, but the
-  speech model is not here yet. Do "Prepare local" below.
+- `stt: local (model not downloaded)` or `stt: local (faster-whisper not
+  installed)`: the user chose it before, but it is not ready. Do "Prepare
+  local" below.
 - `stt: not set up`: ask: "Will you summarize podcasts? Most episodes have no
   transcript, so this computer has to transcribe them. It is free and
   private, but takes about 10 minutes for a 1-hour episode on a laptop CPU,
-  and downloads a speech model once (about 0.5 GB, or 1.6 GB with an NVIDIA
-  GPU). You can also set it up later."
+  needs faster-whisper, which you install yourself, and downloads a speech
+  model once (about 0.5 GB, or 1.6 GB with an NVIDIA GPU). You can also set
+  it up later."
   - Yes: do "Prepare local".
   - No: go to step 6. Queued episodes that need it then fail with a message
     to run `/library-setup`, and `/summarize` offers to set it up.
 
 It stays a choice the user makes; never run "Prepare local" without asking.
 
-**Prepare local.** Say that it now installs faster-whisper and downloads the
+**Prepare local.** Say that it now checks faster-whisper and downloads the
 speech model (the size above) and may take a few minutes. Run, with the Bash
 tool's longest timeout (600000 ms):
 `python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" --prepare-local`.
@@ -327,8 +329,12 @@ tool's longest timeout (600000 ms):
   in all. If it is still not done, say that the download continues the next
   time `/library-setup` runs, and that until then queue runs fail podcast
   episodes that need speech-to-text.
-- `4`: faster-whisper could not be installed. Say the user installs `uv`
-  (https://docs.astral.sh/uv/) and runs `/library-setup` again.
+- `4`: faster-whisper is not set up. The plugin does not install it. Show the
+  script's message, which names the versions; point to "Local speech-to-text"
+  in the plugin's README. Ask for the full path of the `python` in the virtual
+  environment where they installed it (or say to run `/library-setup` again
+  once they have). With a path, run the same command with `--python <path>`
+  added; the script checks that Python and remembers it.
 - Anything else: report its message in one line.
 
 ## 6. Reply
