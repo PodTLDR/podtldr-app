@@ -567,11 +567,32 @@ def load_transcript_script():
     return ft
 
 
+def child_env_names(path: Path) -> tuple:
+    """The names in the dict that child_env() in path builds, read from its code:
+    each key must be a literal and its value os.environ.get of that same name."""
+    import ast
+
+    tree = ast.parse(path.read_text())
+    (func,) = [
+        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "child_env"
+    ]
+    dicts = [n for n in ast.walk(func) if isinstance(n, ast.Dict) and n.keys]
+    assert len(dicts) == 1, path.name
+    names = []
+    for key, value in zip(dicts[0].keys, dicts[0].values):
+        assert isinstance(key, ast.Constant) and isinstance(key.value, str)
+        assert ast.unparse(value) == f"os.environ.get({key.value!r})", key.value
+        names.append(key.value)
+    assert len(set(names)) == len(names), path.name
+    return tuple(names)
+
+
 # Every variable the transcript script passes on, plus the ones only the
 # headless claude needs (Node's certificates).
-EVERY_ALLOWED = tuple(
-    re.findall(r'^\s+"([A-Za-z_]+)": os\.environ\.get', TRANSCRIPT.read_text(), re.M)
-) + ("NODE_EXTRA_CA_CERTS", "NODE_USE_SYSTEM_CA")
+EVERY_ALLOWED = child_env_names(TRANSCRIPT) + (
+    "NODE_EXTRA_CA_CERTS",
+    "NODE_USE_SYSTEM_CA",
+)
 
 
 def test_the_headless_claude_gets_only_the_allowlisted_variables(monkeypatch):
@@ -606,7 +627,8 @@ def test_the_headless_claude_passes_on_what_the_transcript_script_needs(
     for name in EVERY_ALLOWED:
         monkeypatch.setenv(name, "v-" + name)
     ft = load_transcript_script()
-    assert len(ft.child_env()) > 40
+    assert set(ft.child_env()) == set(child_env_names(TRANSCRIPT))
+    assert set(child_env_names(TRANSCRIPT)) <= set(child_env_names(WATCHER))
     assert set(ft.child_env()) <= set(load_watcher().child_env("/x/claude"))
 
 

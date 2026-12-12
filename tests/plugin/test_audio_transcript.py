@@ -372,54 +372,60 @@ TRANSCRIPT_CHILD_ENV = (
 )
 
 
-def environ_reads(tree):
-    """Each read of the environment: (call or subscript node, its name argument)."""
+ENVIRON_NAMES = {"environ", "environb", "getenv", "getenvb"}
+
+
+def literal_name(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def environment_uses(tree):
+    """Every use of the environment, as (line, variable name). The name is None
+    unless the use is one of the two allowed forms, os.environ.get("NAME"[, default])
+    and os.environ["NAME"]: anything else (a run-time name, an alias, another
+    method, os.environb, getenv, getattr(os, "environ"), from os import environ)
+    could read a variable chosen at run time or pass the whole environment on."""
+    parent = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            f = node.func
-            if isinstance(f, ast.Attribute) and f.attr == "get" and is_environ(f.value):
-                yield node, node.args[0] if node.args else None
-            elif (isinstance(f, ast.Attribute) and f.attr == "getenv") or (
-                isinstance(f, ast.Name) and f.id == "getenv"
-            ):
-                yield node, node.args[0] if node.args else None
-        elif isinstance(node, ast.Subscript) and is_environ(node.value):
-            yield node, node.slice
-
-
-def is_environ(node) -> bool:
-    return (isinstance(node, ast.Attribute) and node.attr == "environ") or (
-        isinstance(node, ast.Name) and node.id == "environ"
-    )
-
-
-def iterates_environ(tree) -> bool:
-    """os.environ looped over, copied, unpacked or listed, directly or through
-    .items(), .keys(), .values() or .copy()."""
+        for child in ast.iter_child_nodes(node):
+            parent[child] = node
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr in (
-            "items",
-            "keys",
-            "values",
-            "copy",
+        if isinstance(node, ast.Attribute) and node.attr in ENVIRON_NAMES:
+            yield node.lineno, allowed_read(node, parent)
+        elif isinstance(node, ast.Name) and node.id in ENVIRON_NAMES:
+            yield node.lineno, None
+        elif isinstance(node, ast.ImportFrom) and any(
+            a.name in ENVIRON_NAMES or a.name == "*" for a in node.names
         ):
-            if is_environ(node.value):
-                return True
-        if isinstance(node, (ast.For, ast.comprehension)) and is_environ(node.iter):
-            return True
-        if isinstance(node, ast.Starred | ast.keyword) and is_environ(node.value):
-            return True
-        if isinstance(node, ast.Call) and any(is_environ(a) for a in node.args):
-            return True
-        if isinstance(node, ast.Dict) and any(
-            k is None and is_environ(v) for k, v in zip(node.keys, node.values)
+            yield node.lineno, None
+        elif isinstance(node, ast.Constant) and node.value in ENVIRON_NAMES:
+            yield node.lineno, None
+
+
+def allowed_read(node, parent):
+    """The variable name if node (an .environ attribute) is os.environ.get("NAME")
+    or os.environ["NAME"], else None."""
+    if not (
+        node.attr == "environ"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "os"
+    ):
+        return None
+    up = parent.get(node)
+    if isinstance(up, ast.Subscript) and up.value is node:
+        return literal_name(up.slice) if isinstance(up.ctx, ast.Load) else None
+    if isinstance(up, ast.Attribute) and up.attr == "get":
+        call = parent.get(up)
+        if (
+            isinstance(call, ast.Call)
+            and call.func is up
+            and 1 <= len(call.args) <= 2
+            and not call.keywords
         ):
-            return True
-        if isinstance(node, ast.BinOp) and (
-            is_environ(node.left) or is_environ(node.right)
-        ):
-            return True
-    return False
+            return literal_name(call.args[0])
+    return None
 
 
 def plugin_sources():
@@ -441,15 +447,12 @@ def test_the_scripts_read_no_api_key():
     literal name, and none is a key."""
     for path in plugin_sources():
         text = path.read_text()
-        tree = ast.parse(text)
-        reads = list(environ_reads(tree))
-        assert reads, path.name
-        for node, arg in reads:
-            where = (path.name, node.lineno)
-            assert isinstance(arg, ast.Constant) and isinstance(arg.value, str), where
-            assert re.fullmatch(r"[A-Za-z_]+", arg.value), where
-            assert not SECRET_NAME.search(arg.value), (where, arg.value)
-        assert not iterates_environ(tree), path.name
+        uses = list(environment_uses(ast.parse(text)))
+        assert uses, path.name
+        for line, name in uses:
+            assert name is not None, (path.name, line)
+            assert re.fullmatch(r"[A-Za-z_]+", name), (path.name, line)
+            assert not SECRET_NAME.search(name), (path.name, line, name)
         assert "keys.env" not in text, path.name
 
 
@@ -459,17 +462,43 @@ def test_the_scripts_read_no_api_key():
         "env = {n: os.environ[n] for n in NAMES}",
         "env = {n: os.environ.get(n) for n in NAMES}",
         "v = os.getenv(name)",
+        'v = os.getenv("HOME")',
         "env = dict(os.environ)",
         "env = {**os.environ}",
         "env = os.environ.copy()",
         "for k, v in os.environ.items():\n    pass",
         "env = {k: v for k, v in os.environ.items() if k in NAMES}",
+        "env = os.environ\nv = env[name]",
+        "env = os.environ",
+        "from os import environ as E\nv = E[name]",
+        "from os import *",
+        "os.environ.setdefault(name)",
+        "os.environ.pop(name)",
+        "os.environ.__getitem__(name)",
+        'os.environ.__getitem__("HOME")',
+        "os.environb[name]",
+        'os.environb[b"HOME"]',
+        "getattr(os, 'environ')[name]",
+        "subprocess.run(args, env=os.environ)",
+        'os.environ["HOME"] = "/tmp"',
+        'os.environ.get("HOME", default=None)',
     ],
 )
 def test_the_environment_check_catches_run_time_names(source):
-    tree = ast.parse(source)
-    literal = all(isinstance(a, ast.Constant) for _, a in environ_reads(tree))
-    assert iterates_environ(tree) or not literal
+    assert any(name is None for _, name in environment_uses(ast.parse(source)))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'v = os.environ.get("HOME")',
+        'v = os.environ.get("HOME", "")',
+        'v = os.environ["PATH"]',
+    ],
+)
+def test_the_environment_check_allows_literal_reads(source):
+    uses = list(environment_uses(ast.parse(source)))
+    assert uses and all(name for _, name in uses)
 
 
 def test_started_programs_get_only_the_allowlisted_variables(monkeypatch):
