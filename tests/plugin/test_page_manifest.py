@@ -16,7 +16,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugins" / "pod-tldr"
-PAGE = PLUGIN / "page" / "index.html"
+PAGE = ROOT / "summary-page" / "index.html"
 SETUP = PLUGIN / "skills" / "library-setup" / "SKILL.md"
 SERVER_APP = ROOT / "server" / "src" / "summarizer_mcp" / "app.py"
 
@@ -84,9 +84,26 @@ def test_page_has_no_artifact_store_or_cloud_trigger():
         assert gone not in js, gone
 
 
-def test_summary_page_points_at_the_plugin_page():
-    link = ROOT / "summary-page" / "index.html"
-    assert link.resolve() == PAGE.resolve()
+def test_the_plugin_ships_no_html():
+    """The plugin directory refuses HTML from organizations that are not Verified."""
+    assert not PAGE.is_symlink() and PAGE.is_file()
+    shipped = [p for p in PLUGIN.rglob("*") if p.suffix.lower() in {".html", ".htm"}]
+    assert not shipped, shipped
+
+
+def test_setup_fetches_the_page_pinned_to_the_plugin_version():
+    """The tag workflow makes pod-tldr-v<version>; the skill must ask for exactly that copy."""
+    text = SETUP.read_text(encoding="utf-8")
+    version = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text())[
+        "version"
+    ]
+    url = (
+        "https://raw.githubusercontent.com/PodTLDR/podtldr-app/"
+        f"pod-tldr-v{version}/summary-page/index.html"
+    )
+    urls = re.findall(r"https://raw\.githubusercontent\.com/\S+?(?=\")", text)
+    assert urls == [url]
+    assert "CLAUDE_PLUGIN_ROOT}/page" not in text
 
 
 def test_summarize_now_uses_room_and_setup_declares_it():

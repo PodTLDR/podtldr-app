@@ -1,6 +1,6 @@
 # Pod TLDR design system
 
-One look for every Pod TLDR surface: the library page (`plugins/pod-tldr/page/index.html`), the server's sign-in and consent page, and its privacy and terms pages (`server/src/summarizer_mcp/static/`), and the podtldr.app homepage (`site/`). The library redesign canvas these rules come from is [Pod TLDR library redesign](https://claude.ai/artifact/4MdgZaMUtaSyN1Kd2AbFT1).
+One look for every Pod TLDR surface: the library page (`summary-page/index.html`), the server's sign-in and consent page, and its privacy and terms pages (`server/src/summarizer_mcp/static/`), and the podtldr.app homepage (`site/`). The library redesign canvas these rules come from is [Pod TLDR library redesign](https://claude.ai/artifact/4MdgZaMUtaSyN1Kd2AbFT1).
 
 | File | What it is |
 |---|---|
