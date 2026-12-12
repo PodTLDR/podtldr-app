@@ -42,7 +42,7 @@ def feed_xml(language="en", transcript=None, audio="https://cdn.example.com/ep1.
 
 
 class FakeNet:
-    """Answers http_request from a dict of url -> (status, body) or a callable(url, data, headers)."""
+    """Answers http_request from a dict of url -> (status, body) or a callable(url, headers)."""
 
     def __init__(self, routes):
         self.routes = routes
@@ -51,28 +51,23 @@ class FakeNet:
     def __call__(
         self,
         url,
-        data=None,
         headers=None,
-        method=None,
         timeout=60,
         max_bytes=0,
-        public_only=True,
         to_file=None,
         deadline=None,
     ):
         self.calls.append(
             {
                 "url": url,
-                "data": data,
                 "headers": headers or {},
-                "public": public_only,
                 "deadline": deadline,
             }
         )
         route = self.routes.get(url.split("?")[0])
         if route is None:
             return 404, {}, b""
-        answer = route(url, data, headers or {}) if callable(route) else route
+        answer = route(url, headers or {}) if callable(route) else route
         status, body = answer[:2]
         resp_headers = answer[2] if len(answer) > 2 else {}
         if to_file is not None:
@@ -98,16 +93,14 @@ def net(monkeypatch):
 def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.delenv("POD_TLDR_KEYS_FILE", raising=False)
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
     for name in (
-        "POD_TLDR_STT",
         "POD_TLDR_LOCAL_MODEL",
         "POD_TLDR_LOCAL_DEVICE",
-        fat.UV_RERUN_ENV,
-        fat.DEADLINE_ENV,
+        "POD_TLDR_UV_RERUN",
+        "POD_TLDR_LOCAL_DEADLINE",
         "CLAUDE_CODE_REMOTE",
+        "POD_TLDR_STT_CONNECTOR",
+        "CLAUDE_CONFIG_DIR",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(fat.time, "sleep", lambda s: None)
@@ -231,8 +224,8 @@ def test_an_episode_without_a_guid_is_found_by_its_server_link(net, capsys):
     code, _, err = run(
         [fat.episode_link(FEED_URL, "https://cdn.example.com/ep1.mp3")], capsys
     )
-    # Found: it goes on to speech-to-text and stops only for the missing key.
-    assert code == fat.EXIT_NO_KEY, err
+    # Found: it goes on to speech-to-text and stops only because that is not set up.
+    assert code == fat.EXIT_NO_STT, err
     assert "no episode with guid" not in err
 
 
@@ -276,8 +269,6 @@ def test_fetch_transcript_passes_podcasts_on(monkeypatch):
         FEED_URL + "#guid=ep-1",
         "--max-chars",
         "25000",
-        "--stt",
-        "auto",
         "--lang",
         "zh",
     ]
@@ -308,176 +299,55 @@ def test_feed_transcript_comes_first(net, capsys):
     lines = body_lines(out)
     assert lines and all(LINE.match(ln) for ln in lines)
     assert lines[0].startswith("[00:00|0s] Line 0") and "[00:25|25s]" in out
-    assert not any("api.groq.com" in c["url"] for c in fake.calls)
-
-
-def groq_answer(segments, language="English"):
-    def answer(url, data, headers):
-        assert headers["Authorization"] == "Bearer gsk_test"
-        assert b'name="model"\r\n\r\nwhisper-large-v3-turbo' in data
-        assert b'name="response_format"\r\n\r\nverbose_json' in data
-        return 200, json.dumps({"language": language, "segments": segments}).encode()
-
-    return answer
-
-
-def test_speech_to_text_with_groq(net, capsys, monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
-    segs = [
-        {"start": i * 6.0, "end": i * 6 + 5, "text": f" Words {i}"} for i in range(10)
-    ]
-    fake = net(
-        {
-            FEED_URL: (200, feed_xml()),
-            "https://cdn.example.com/ep1.mp3": (200, b"\xff\xfb" + b"\0" * 1000),
-            "https://api.groq.com/openai/v1/audio/transcriptions": groq_answer(segs),
-        }
-    )
-    code, out, _ = run([FEED_URL + "#guid=ep-1"], capsys)
-    assert code in (0, None)
-    assert "Transcript source: speech_to_text" in out
-    assert "Transcript from: Groq whisper-large-v3-turbo" in out
-    assert "Transcript language: en" in out
-    lines = body_lines(out)
-    assert all(LINE.match(ln) for ln in lines)
-    assert lines[0].startswith("[00:00|0s] Words 0 Words 1")
-    (groq,) = [c for c in fake.calls if "groq" in c["url"]]
-    assert groq["public"] is False and b'name="language"\r\n\r\nen' in groq["data"]
-
-
-def test_long_audio_is_split_and_timestamps_offset(net, capsys, monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
-    monkeypatch.setattr(fat, "GROQ_MAX_BYTES", 100)
-    monkeypatch.setattr(fat.shutil, "which", lambda name: "/usr/bin/" + name)
-    cuts = []
-
-    class Done:
-        returncode, stderr = 0, ""
-
-    def fake_ffmpeg(cmd, **kw):
-        start, out = int(cmd[cmd.index("-ss") + 1]), cmd[-1]
-        cuts.append(start)
-        with open(out, "wb") as fh:  # two chunks of audio, then past the end
-            fh.write(b"x" * (5000 if start < 2400 else 10))
-        return Done()
-
-    monkeypatch.setattr(fat.subprocess, "run", fake_ffmpeg)
-    net(
-        {
-            FEED_URL: (200, feed_xml()),
-            "https://cdn.example.com/ep1.mp3": (200, b"x" * 1000),
-            "https://api.groq.com/openai/v1/audio/transcriptions": groq_answer(
-                [
-                    {"start": 0.0, "text": "Start of a part"},
-                    {"start": 30.0, "text": "More"},
-                ]
-            ),
-        }
-    )
-    code, out, _ = run([FEED_URL + "#guid=ep-1"], capsys)
-    assert code in (0, None)
-    assert cuts == [0, 1200, 2400]
-    lines = body_lines(out)
-    assert lines[0].startswith("[00:00|0s] Start of a part")
-    assert any(ln.startswith("[20:00|1200s] Start of a part") for ln in lines)
-
-
-def test_long_audio_without_ffmpeg_says_so(net, capsys, monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
-    monkeypatch.setattr(fat, "GROQ_MAX_BYTES", 100)
-    monkeypatch.setattr(fat.shutil, "which", lambda name: None)
-    net(
-        {
-            FEED_URL: (200, feed_xml()),
-            "https://cdn.example.com/ep1.mp3": (200, b"x" * 1000),
-        }
-    )
-    code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
-    assert code == 1 and "ffmpeg" in err
-
-
-def test_chinese_goes_to_fun_asr(net, capsys, monkeypatch):
-    monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-test")
-    base = "https://dashscope.aliyuncs.com/api/v1"
-    polls = []
-
-    def submit(url, data, headers):
-        assert headers["X-DashScope-Async"] == "enable"
-        body = json.loads(data)
-        assert body["model"] == "fun-asr"
-        assert body["input"]["file_urls"] == ["https://cdn.example.com/ep1.mp3"]
-        return 200, json.dumps(
-            {"output": {"task_id": "t1", "task_status": "PENDING"}}
-        ).encode()
-
-    def poll(url, data, headers):
-        polls.append(url)
-        status = "RUNNING" if len(polls) == 1 else "SUCCEEDED"
-        return 200, json.dumps(
-            {
-                "output": {
-                    "task_status": status,
-                    "results": [
-                        {
-                            "subtask_status": "SUCCEEDED",
-                            "transcription_url": "https://oss.example.com/r.json",
-                        }
-                    ],
-                }
-            }
-        ).encode()
-
-    result = {
-        "transcripts": [
-            {
-                "sentences": [
-                    {"begin_time": 61000, "end_time": 63000, "text": "第二句。"},
-                    {"begin_time": 500, "end_time": 3000, "text": "大家好。"},
-                ]
-            }
-        ]
-    }
-    fake = net(
-        {
-            FEED_URL: (200, feed_xml(language="zh-cn")),
-            base + "/services/audio/asr/transcription": submit,
-            base + "/tasks/t1": poll,
-            "https://oss.example.com/r.json": (200, json.dumps(result).encode()),
-        }
-    )
-    code, out, _ = run([FEED_URL + "#guid=ep-1"], capsys)
-    assert code in (0, None)
-    assert (
-        "Transcript from: Alibaba fun-asr" in out
-        and "Transcript language: zh-cn" in out
-    )
-    # Sorted by time, then merged into ~20-second lines like every other transcript.
-    assert body_lines(out) == ["[00:00|0s] 大家好。 第二句。"]
-    # The audio is read by DashScope from its link; nothing is downloaded here.
     assert not any(c["url"].endswith(".mp3") for c in fake.calls)
 
 
-def test_missing_key_is_a_clear_failure(net, capsys):
-    net({FEED_URL: (200, feed_xml())})
+def test_speech_to_text_not_set_up_is_a_clear_failure(net, capsys, monkeypatch):
+    # Nothing is installed or downloaded until the user has said yes (--prepare-local),
+    # not even when faster-whisper happens to be here.
+    calls = fake_engine(monkeypatch, SPOKEN)
+    fake = net({FEED_URL: (200, feed_xml())})
     code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
     assert code == 4
-    assert "GROQ_API_KEY" in err and "keys.env" in err
+    assert "not set up" in err and "/library-setup" in err
+    assert calls["downloads"] == [] and calls["models"] == []
+    assert [c["url"] for c in fake.calls] == [FEED_URL]
 
 
-def test_keys_file(tmp_path, monkeypatch):
-    path = tmp_path / "config" / "pod-tldr" / "keys.env"
-    path.parent.mkdir(parents=True)
-    path.write_text(
-        "# keys\nexport GROQ_API_KEY='gsk_file'\nDASHSCOPE_API_KEY=sk-file\n"
-    )
-    os.chmod(path, 0o600)
-    assert fat.api_key("GROQ_API_KEY") == "gsk_file"
-    assert fat.api_key("DASHSCOPE_API_KEY") == "sk-file"
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_env")
-    assert fat.api_key("GROQ_API_KEY") == "gsk_env"
+def test_the_scripts_read_no_api_key():
+    """The plugin directory refuses a plugin that reads a credential from the user's
+    environment or files. Every variable is read by a literal name, and none is a key."""
+    plugin = SCRIPTS.parents[2]
+    for path in plugin.rglob("*.py"):
+        text = path.read_text()
+        reads = re.findall(r"environ(?:\.get\(|\[)\s*([^,)\]]+)", text)
+        for name in reads:
+            assert re.fullmatch(r'"[A-Z_]+"', name), (path.name, name)
+            assert not ft.SECRET_NAME.search(name), (path.name, name)
+        assert "keys.env" not in text and "getenv" not in text, path.name
 
 
-def test_untimed_feed_transcript_when_there_is_no_key(net, capsys):
+def test_started_programs_do_not_get_the_users_keys(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "x")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "x")
+    monkeypatch.setenv("GITHUB_TOKEN", "x")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
+    monkeypatch.setenv("UV_INDEX_WORK_PASSWORD", "for-uv")
+    env = ft.child_env()
+    assert not {"GROQ_API_KEY", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN"} & set(env)
+    assert env["HTTPS_PROXY"] and env["UV_INDEX_WORK_PASSWORD"] and env["PATH"]
+
+
+def test_a_redirect_into_the_users_network_is_refused(monkeypatch):
+    monkeypatch.delenv("POD_TLDR_ALLOW_PRIVATE", raising=False)
+    req = fat.urllib.request.Request("https://feeds.example.com/show.xml")
+    with pytest.raises(fat.Failed, match="not a public host"):
+        fat._CheckedRedirect().redirect_request(
+            req, None, 302, "Found", {}, "http://127.0.0.1:8080/admin"
+        )
+
+
+def test_untimed_feed_transcript_when_speech_to_text_is_not_set_up(net, capsys):
     net(
         {
             FEED_URL: (
@@ -488,7 +358,7 @@ def test_untimed_feed_transcript_when_there_is_no_key(net, capsys):
         }
     )
     code, out, err = run([FEED_URL + "#guid=ep-1"], capsys)
-    assert code in (0, None) and "GROQ_API_KEY" in err
+    assert code in (0, None) and "not set up" in err
     assert "Timestamps: none" in out and body_lines(out) == ["One.", "Two.", "Three."]
 
 
@@ -506,15 +376,10 @@ def test_unknown_episode(net, capsys):
 
 
 def test_long_transcript_goes_to_the_cache(net, capsys, monkeypatch, tmp_path):
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
-    segs = [{"start": i * 21.0, "text": "word " * 40} for i in range(200)]
-    net(
-        {
-            FEED_URL: (200, feed_xml()),
-            "https://cdn.example.com/ep1.mp3": (200, b"x"),
-            "https://api.groq.com/openai/v1/audio/transcriptions": groq_answer(segs),
-        }
-    )
+    set_up()
+    segs = [(i * 21.0, i * 21.0 + 20, "word " * 40) for i in range(200)]
+    fake_engine(monkeypatch, segs, seconds=4200.0)
+    net(audio_routes()[1])
     code, out, _ = run([FEED_URL + "#guid=ep-1"], capsys)
     assert code in (0, None)
     m = re.search(r"saved to: (\S+)", out)
@@ -543,28 +408,6 @@ class Clock:
         return self.now
 
 
-def test_every_speech_to_text_request_carries_the_run_deadline(
-    net, capsys, monkeypatch
-):
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
-    clock = Clock()
-    monkeypatch.setattr(fat.time, "monotonic", clock)
-    fake = net(
-        {
-            FEED_URL: (200, feed_xml()),
-            "https://cdn.example.com/ep1.mp3": (200, b"x" * 100),
-            "https://api.groq.com/openai/v1/audio/transcriptions": groq_answer(
-                [{"start": float(i), "text": f"w{i}"} for i in range(5)]
-            ),
-        }
-    )
-    code, _, _ = run([FEED_URL + "#guid=ep-1"], capsys)
-    assert code in (0, None)
-    deadline = 1000.0 + fat.STT_DEADLINE
-    stt = [c for c in fake.calls if c["url"] != FEED_URL]
-    assert stt and all(c["deadline"] == deadline for c in stt)
-
-
 def test_http_request_cuts_its_timeout_to_the_time_left(monkeypatch):
     clock = Clock()
     monkeypatch.setattr(fat.time, "monotonic", clock)
@@ -588,103 +431,24 @@ def test_http_request_cuts_its_timeout_to_the_time_left(monkeypatch):
         return Resp()
 
     monkeypatch.setattr(fat._opener, "open", fake_open)
+    monkeypatch.setattr(fat, "_public_only", lambda url: None)  # no DNS here
     with pytest.raises(fat.Failed, match="took too long"):
         fat.http_request(
             "https://cdn.example.com/a.mp3",
             timeout=120,
-            public_only=False,
             deadline=clock.now + 30,
         )
     assert seen["timeout"] == 30
     with pytest.raises(fat.Failed, match="took too long"):
-        fat.http_request("https://x.example/", public_only=False, deadline=clock.now)
-
-
-def test_groq_retries_stop_at_the_deadline(net, capsys, monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
-    clock = Clock()
-    monkeypatch.setattr(fat.time, "monotonic", clock)
-    monkeypatch.setattr(fat, "STT_DEADLINE", 60)
-    tries = []
-
-    def busy(url, data, headers):
-        tries.append(1)
-        clock.now += 40  # each upload takes 40 s, and the answer is "try later"
-        return 503, b"{}"
-
-    net(
-        {
-            FEED_URL: (200, feed_xml()),
-            "https://cdn.example.com/ep1.mp3": (200, b"x" * 100),
-            "https://api.groq.com/openai/v1/audio/transcriptions": busy,
-        }
-    )
-    code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
-    assert code == 1 and "took too long" in err
-    # The second try fits in the 20 s left (http_request cuts its timeout to that);
-    # after it the deadline has passed, so there is no third.
-    assert len(tries) == 2
-
-
-def test_long_audio_chunks_stop_at_the_deadline(net, capsys, monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
-    monkeypatch.setattr(fat, "GROQ_MAX_BYTES", 100)
-    monkeypatch.setattr(fat.shutil, "which", lambda name: "/usr/bin/" + name)
-    clock = Clock()
-    monkeypatch.setattr(fat.time, "monotonic", clock)
-    monkeypatch.setattr(fat, "STT_DEADLINE", 100)
-    timeouts = []
-
-    class Done:
-        returncode, stderr = 0, ""
-
-    def fake_ffmpeg(cmd, **kw):
-        timeouts.append(kw["timeout"])
-        clock.now += 30
-        with open(cmd[-1], "wb") as fh:
-            fh.write(b"x" * 5000)
-        return Done()
-
-    monkeypatch.setattr(fat.subprocess, "run", fake_ffmpeg)
-    net(
-        {
-            FEED_URL: (200, feed_xml()),
-            "https://cdn.example.com/ep1.mp3": (200, b"x" * 1000),
-        }
-    )
-    code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
-    assert code == 1 and "took too long" in err
-    # Each ffmpeg run gets only the time left, never the full 900 s.
-    assert timeouts == [100, 70, 40, 10]
+        fat.http_request("https://x.example/", deadline=clock.now)
 
 
 # ------------------------------------------------------------------ local speech-to-text
 
 
-def write_keys(tmp_path, text):
-    path = tmp_path / "config" / "pod-tldr" / "keys.env"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
-    os.chmod(path, 0o600)
-
-
-def test_choose_stt_with_local(tmp_path, monkeypatch):
-    assert fat.choose_stt("local", "zh-cn") == "local"
-    assert fat.choose_stt("local", None) == "local"
-    # auto, with nothing chosen: as before.
-    assert fat.choose_stt("auto", "en") == "groq"
-    assert fat.choose_stt("auto", "zh-cn") == "dashscope"
-    # POD_TLDR_STT in the keys file makes auto local, Chinese included.
-    write_keys(tmp_path, "POD_TLDR_STT=local\n")
-    assert fat.choose_stt("auto", "en") == "local"
-    assert fat.choose_stt("auto", "zh-cn") == "local"
-    # An explicit --stt still wins over it.
-    assert fat.choose_stt("groq", "en") == "groq"
-    # The environment wins over the file; an unknown value is ignored.
-    monkeypatch.setenv("POD_TLDR_STT", "Groq")
-    assert fat.choose_stt("auto", "zh") == "groq"
-    monkeypatch.setenv("POD_TLDR_STT", "whisper")
-    assert fat.choose_stt("auto", "zh") == "dashscope"
+def set_up(**choices):
+    """What --prepare-local leaves once the user has said yes to speech-to-text."""
+    fat._write_record({"chosen_model": "", "chosen_device": "", **choices})
 
 
 class FakeAudio:
@@ -758,7 +522,7 @@ SPOKEN = [(i * 10.0, i * 10.0 + 9.5, f" Sentence {i}.") for i in range(12)]
 def audio_routes():
     downloads = []
 
-    def audio(url, data, headers):
+    def audio(url, headers):
         downloads.append(url)
         return 200, b"ID3" + b"\0" * 1000
 
@@ -769,10 +533,10 @@ def audio_routes():
 
 
 def test_local_speech_to_text_gives_timed_segments(net, capsys, monkeypatch, tmp_path):
+    set_up()
     calls = fake_engine(monkeypatch, SPOKEN)
     downloads, routes = audio_routes()
     fake = net(routes)
-    write_keys(tmp_path, "POD_TLDR_STT=local\n")  # auto picks it; no cloud key anywhere
     code, out, err = run([FEED_URL + "#guid=ep-1"], capsys)
     assert code in (0, None), err
     assert "Transcript source: speech_to_text" in out
@@ -800,12 +564,13 @@ def test_local_speech_to_text_gives_timed_segments(net, capsys, monkeypatch, tmp
 
 
 def test_a_finished_transcript_is_not_transcribed_again(net, capsys, monkeypatch):
+    set_up()
     # A queue run stopped after the transcript but before the summary was saved:
     # the next run takes the finished transcript instead of starting from 0.
     calls = fake_engine(monkeypatch, SPOKEN)
     downloads, routes = audio_routes()
     net(routes)
-    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    argv = [FEED_URL + "#guid=ep-1"]
     code, first, _ = run(argv, capsys)
     assert code in (0, None)
     code, again, err = run(argv, capsys)
@@ -815,26 +580,28 @@ def test_a_finished_transcript_is_not_transcribed_again(net, capsys, monkeypatch
 
 
 def test_local_model_and_device_can_be_chosen(net, capsys, monkeypatch, tmp_path):
+    set_up()
     calls = fake_engine(monkeypatch, SPOKEN)
     net(audio_routes()[1])
     monkeypatch.setattr(fat, "_cuda_ready", lambda: True)
-    code, out, _ = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    code, out, _ = run([FEED_URL + "#guid=ep-1"], capsys)
     assert code in (0, None)
     assert [m[1:] for m in calls["models"]] == [("cuda", "float16")]
     assert model_path(calls) == "large-v3-turbo"
     assert "Transcript from: faster-whisper large-v3-turbo (local, CUDA)" in out
     monkeypatch.setenv("POD_TLDR_LOCAL_MODEL", "base")
     monkeypatch.setenv("POD_TLDR_LOCAL_DEVICE", "cpu")
-    code, out, _ = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    code, out, _ = run([FEED_URL + "#guid=ep-1"], capsys)
     assert calls["models"][-1][1:] == ("cpu", "int8")
     assert model_path(calls, -1) == "base"
 
 
 def test_a_gpu_that_fails_falls_back_to_the_cpu(net, capsys, monkeypatch):
+    set_up()
     calls = fake_engine(monkeypatch, SPOKEN, fail_on="cuda")
     net(audio_routes()[1])
     monkeypatch.setattr(fat, "_cuda_ready", lambda: True)
-    code, out, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    code, out, err = run([FEED_URL + "#guid=ep-1"], capsys)
     assert code in (0, None), err
     assert [m[1] for m in calls["models"]] == ["cuda", "cpu"]
     assert "the GPU failed" in err and "POD_TLDR_LOCAL_DEVICE=cpu" in err
@@ -842,6 +609,7 @@ def test_a_gpu_that_fails_falls_back_to_the_cpu(net, capsys, monkeypatch):
 
 
 def test_local_runs_in_rounds_and_carries_on(net, capsys, monkeypatch, tmp_path):
+    set_up()
     clock = Clock()
     monkeypatch.setattr(fat.time, "monotonic", clock)
     monkeypatch.setattr(fat, "LOCAL_BUDGET", 35)
@@ -853,7 +621,7 @@ def test_local_runs_in_rounds_and_carries_on(net, capsys, monkeypatch, tmp_path)
     calls = fake_engine(monkeypatch, SPOKEN, on_segment=tick)
     downloads, routes = audio_routes()
     net(routes)
-    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    argv = [FEED_URL + "#guid=ep-1"]
 
     code, out, err = run(argv, capsys)
     assert code == 5 and out == ""
@@ -911,6 +679,7 @@ def slow_audio_host(monkeypatch, on_resume):
 
 
 def test_a_slow_audio_download_carries_on_where_it_stopped(capsys, monkeypatch):
+    set_up()
     fake_engine(monkeypatch, SPOKEN)
 
     def resume(headers, out):
@@ -920,7 +689,7 @@ def test_a_slow_audio_download_carries_on_where_it_stopped(capsys, monkeypatch):
         return 206, {}, b""
 
     seen = slow_audio_host(monkeypatch, resume)
-    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    argv = [FEED_URL + "#guid=ep-1"]
     code, _, err = run(argv, capsys)
     assert code == 5 and "ran out of time" in err
     code, out, err = run(argv, capsys)
@@ -934,6 +703,7 @@ def test_a_slow_audio_download_carries_on_where_it_stopped(capsys, monkeypatch):
 def test_a_host_that_does_not_resume_starts_the_audio_again(
     capsys, monkeypatch, answer
 ):
+    set_up()
     fake_engine(monkeypatch, SPOKEN)
 
     def resume(headers, out):
@@ -944,7 +714,7 @@ def test_a_host_that_does_not_resume_starts_the_audio_again(
         return 200, {}, b""
 
     seen = slow_audio_host(monkeypatch, resume)
-    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    argv = [FEED_URL + "#guid=ep-1"]
     assert run(argv, capsys)[0] == 5
     code, _, err = run(argv, capsys)
     assert code in (0, None), err
@@ -973,6 +743,7 @@ SLOW_DOWNLOAD = (
 def test_a_round_that_reaches_its_deadline_near_the_end_finishes(
     net, capsys, monkeypatch
 ):
+    set_up()
     clock = Clock()
     monkeypatch.setattr(fat.time, "monotonic", clock)
     # The deadline passes with the segment that ends at 01:49, 11 s before the end.
@@ -981,16 +752,17 @@ def test_a_round_that_reaches_its_deadline_near_the_end_finishes(
         monkeypatch, SPOKEN, on_segment=lambda: setattr(clock, "now", clock.now + 10)
     )
     net(audio_routes()[1])
-    code, out, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    code, out, err = run([FEED_URL + "#guid=ep-1"], capsys)
     assert code in (0, None), err
     assert len(calls["transcribe"]) == 1
     assert "Sentence 11." in out
 
 
 def test_one_run_at_a_time_works_on_an_episode(net, capsys, monkeypatch):
+    set_up()
     calls = fake_engine(monkeypatch, SPOKEN)
     net(audio_routes()[1])
-    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    argv = [FEED_URL + "#guid=ep-1"]
     # Another process (the watcher, say) is transcribing the same episode.
     with fat._episode_lock("https://cdn.example.com/ep1.mp3"):
         code, _, err = run(argv, capsys)
@@ -1003,6 +775,7 @@ def test_one_run_at_a_time_works_on_an_episode(net, capsys, monkeypatch):
 
 
 def test_a_model_download_that_runs_out_of_time_says_so(net, capsys, monkeypatch):
+    set_up()
     fake_engine(monkeypatch, SPOKEN)
     not_cached(monkeypatch)
     monkeypatch.setattr(
@@ -1011,7 +784,7 @@ def test_a_model_download_that_runs_out_of_time_says_so(net, capsys, monkeypatch
     monkeypatch.setattr(fat, "LOCAL_BUDGET", 1)
     net(audio_routes()[1])
     started = time.monotonic()
-    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
     assert time.monotonic() - started < 10, "the download outlived the deadline"
     assert code == 5
     assert "Downloading the small speech model (about 0.5 GB)" in err
@@ -1021,10 +794,11 @@ def test_a_model_download_that_runs_out_of_time_says_so(net, capsys, monkeypatch
 def test_the_model_download_child_gives_the_path_or_the_reason(
     net, capsys, monkeypatch
 ):
+    set_up()
     calls = fake_engine(monkeypatch, SPOKEN)
     not_cached(monkeypatch)
     net(audio_routes()[1])
-    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    argv = [FEED_URL + "#guid=ep-1"]
     folder = model_folder("downloaded")
     script = f"print('fetching…'); print({folder!r})"
     monkeypatch.setattr(
@@ -1051,6 +825,7 @@ def stt_files(tmp_path):
 def test_running_out_of_time_before_transcribing_keeps_the_progress(
     net, capsys, monkeypatch, tmp_path
 ):
+    set_up()
     clock = Clock()
     monkeypatch.setattr(fat.time, "monotonic", clock)
     monkeypatch.setattr(fat, "LOCAL_BUDGET", 35)
@@ -1059,7 +834,7 @@ def test_running_out_of_time_before_transcribing_keeps_the_progress(
         monkeypatch, SPOKEN, on_segment=lambda: setattr(clock, "now", clock.now + 10)
     )
     net(audio_routes()[1])
-    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    argv = [FEED_URL + "#guid=ep-1"]
     assert run(argv, capsys)[0] == 5
     saved = stt_files(tmp_path)
     # The next round spends its whole budget loading the model.
@@ -1083,6 +858,7 @@ def test_running_out_of_time_before_transcribing_keeps_the_progress(
 
 
 def test_a_cut_off_progress_line_is_dropped(net, capsys, monkeypatch, tmp_path):
+    set_up()
     clock = Clock()
     monkeypatch.setattr(fat.time, "monotonic", clock)
     monkeypatch.setattr(fat, "LOCAL_BUDGET", 35)
@@ -1091,7 +867,7 @@ def test_a_cut_off_progress_line_is_dropped(net, capsys, monkeypatch, tmp_path):
         monkeypatch, SPOKEN, on_segment=lambda: setattr(clock, "now", clock.now + 10)
     )
     net(audio_routes()[1])
-    argv = [FEED_URL + "#guid=ep-1", "--stt", "local"]
+    argv = [FEED_URL + "#guid=ep-1"]
     assert run(argv, capsys)[0] == 5
     (progress,) = [f for f in stt_files(tmp_path) if f.endswith(".jsonl")]
     with open(tmp_path / ".cache" / "pod-tldr" / "stt" / progress, "a") as fh:
@@ -1112,32 +888,32 @@ def test_a_cut_off_progress_line_is_dropped(net, capsys, monkeypatch, tmp_path):
 def test_feed_languages_whisper_does_not_know_are_detected(
     net, capsys, monkeypatch, feed_lang, passed
 ):
+    set_up()
     calls = fake_engine(monkeypatch, SPOKEN)
     tok = types.ModuleType("faster_whisper.tokenizer")
     tok._LANGUAGE_CODES = ("en", "no", "he", "tl", "zh")
     monkeypatch.setitem(sys.modules, "faster_whisper.tokenizer", tok)
     net(audio_routes()[1])
-    code, _, err = run(
-        [FEED_URL + "#guid=ep-1", "--stt", "local", "--lang", feed_lang], capsys
-    )
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--lang", feed_lang], capsys)
     assert code in (0, None), err
     assert calls["transcribe"][0][1]["language"] == passed
 
 
 def test_the_uv_rerun_keeps_the_rounds_deadline(net, capsys, monkeypatch):
+    set_up()
     calls = fake_engine(monkeypatch, SPOKEN)
-    monkeypatch.setenv(fat.UV_RERUN_ENV, "1")
+    monkeypatch.setenv("POD_TLDR_UV_RERUN", "1")
     monkeypatch.setenv(
-        fat.DEADLINE_ENV, f"{time.time() - 1:.3f}"
+        "POD_TLDR_LOCAL_DEADLINE", f"{time.time() - 1:.3f}"
     )  # the parent used it up
     downloads, routes = audio_routes()
     net(routes)
-    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
     assert code == 5 and "ran out of time" in err
     assert calls["transcribe"] == []
     # Outside a uv rerun the variable is ignored.
-    monkeypatch.delenv(fat.UV_RERUN_ENV)
-    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    monkeypatch.delenv("POD_TLDR_UV_RERUN")
+    code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
     assert code in (0, None), err
 
 
@@ -1147,16 +923,18 @@ def no_engine(monkeypatch):
 
 
 def test_missing_faster_whisper_without_uv_is_a_clear_failure(net, capsys, monkeypatch):
+    set_up()
     no_engine(monkeypatch)
     monkeypatch.setattr(fat, "find_uv", lambda: None)
     net(audio_routes()[1])
-    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
     assert code == 4
     assert "needs the faster-whisper package" in err
     assert "https://docs.astral.sh/uv/" in err and fat.LOCAL_PIN in err
 
 
 def test_missing_faster_whisper_reruns_under_uv(net, capsys, monkeypatch):
+    set_up()
     no_engine(monkeypatch)
     monkeypatch.setattr(fat, "find_uv", lambda: "/opt/uv")
     seen = {}
@@ -1167,23 +945,20 @@ def test_missing_faster_whisper_reruns_under_uv(net, capsys, monkeypatch):
 
     monkeypatch.setattr(fat.subprocess, "call", fake_call)
     net(audio_routes()[1])
-    monkeypatch.setenv("POD_TLDR_STT", "local")
     code, _, _ = run([FEED_URL + "#guid=ep-1", "--lang", "en-us"], capsys)
     assert code == 0
     assert seen["cmd"][:4] == ["/opt/uv", "run", "--quiet", "--script"]
     assert seen["cmd"][4].endswith("fetch_audio_transcript.py")
     assert seen["cmd"][5:] == [
         FEED_URL + "#guid=ep-1",
-        "--stt",
-        "local",
         "--max-chars",
         "25000",
         "--lang",
         "en-us",
     ]
-    assert seen["env"][fat.UV_RERUN_ENV] == "1"
+    assert seen["env"]["POD_TLDR_UV_RERUN"] == "1"
     # The child gets what is left of this round, not a fresh budget.
-    left = float(seen["env"][fat.DEADLINE_ENV]) - time.time()
+    left = float(seen["env"]["POD_TLDR_LOCAL_DEADLINE"]) - time.time()
     assert fat.LOCAL_BUDGET - 30 < left <= fat.LOCAL_BUDGET + 1
 
 
@@ -1201,6 +976,7 @@ print(segs, lang, detail)
 
 
 def test_the_uv_child_gets_the_episode_lock(net, capsys, monkeypatch):
+    set_up()
     # Regression: the parent took the episode's lock and then reran under uv, so the
     # child found it held and every local run through uv failed with exit 1.
     import subprocess
@@ -1231,7 +1007,7 @@ def test_the_uv_child_gets_the_episode_lock(net, capsys, monkeypatch):
 
     monkeypatch.setattr(fat.subprocess, "call", real_child)
     net(audio_routes()[1])
-    code, _, _ = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    code, _, _ = run([FEED_URL + "#guid=ep-1"], capsys)
     assert child["code"] == 0, child["err"]
     assert "Hello there." in child["out"] and "local, CPU" in child["out"]
     assert code == 0
@@ -1241,29 +1017,25 @@ def test_the_uv_child_gets_the_episode_lock(net, capsys, monkeypatch):
 
 
 def test_a_failed_uv_install_is_a_clear_failure(net, capsys, monkeypatch):
+    set_up()
     no_engine(monkeypatch)
     monkeypatch.setattr(fat, "find_uv", lambda: "/opt/uv")
     monkeypatch.setattr(fat.subprocess, "call", lambda cmd, env: 2)
     net(audio_routes()[1])
-    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
     assert code == 4 and "uv could not install it" in err
 
 
 def test_under_uv_a_missing_faster_whisper_does_not_loop(net, capsys, monkeypatch):
+    set_up()
     no_engine(monkeypatch)
-    monkeypatch.setenv(fat.UV_RERUN_ENV, "1")
+    monkeypatch.setenv("POD_TLDR_UV_RERUN", "1")
     monkeypatch.setattr(
         fat.subprocess, "call", lambda *a, **k: pytest.fail("must not rerun")
     )
     net(audio_routes()[1])
-    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
-    assert code == 4 and "does not load" in err
-
-
-def test_no_key_message_mentions_local(net, capsys):
-    net({FEED_URL: (200, feed_xml())})
     code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
-    assert code == 4 and "POD_TLDR_STT=local" in err
+    assert code == 4 and "does not load" in err
 
 
 def check_output(capsys):
@@ -1278,7 +1050,8 @@ def prepare(capsys):
 
 
 def test_check_reports_local_and_whether_the_model_is_there(monkeypatch, capsys):
-    monkeypatch.setenv("POD_TLDR_STT", "local")
+    assert re.search(r"^stt: not set up$", check_output(capsys), re.M)
+    set_up()  # said yes, but the download did not finish
     assert "stt: local (model not downloaded)" in check_output(capsys)
     fake_engine(monkeypatch, SPOKEN)
     code, out, err = prepare(capsys)
@@ -1287,6 +1060,54 @@ def test_check_reports_local_and_whether_the_model_is_there(monkeypatch, capsys)
     assert re.search(r"^stt: local$", check_output(capsys), re.M)
     # Another model chosen since: that one is not downloaded.
     monkeypatch.setenv("POD_TLDR_LOCAL_MODEL", "medium")
+    assert "stt: local (model not downloaded)" in check_output(capsys)
+
+
+def test_prepare_local_remembers_the_chosen_model_and_device(net, capsys, monkeypatch):
+    # The queue watcher's runs do not see the user's shell variables.
+    calls = fake_engine(monkeypatch, SPOKEN)
+    net(audio_routes()[1])
+    monkeypatch.setattr(fat, "_cuda_ready", lambda: True)
+    monkeypatch.setenv("POD_TLDR_LOCAL_MODEL", "base")
+    monkeypatch.setenv("POD_TLDR_LOCAL_DEVICE", "cpu")
+    assert prepare(capsys)[0] in (0, None)
+    monkeypatch.delenv("POD_TLDR_LOCAL_MODEL")
+    monkeypatch.delenv("POD_TLDR_LOCAL_DEVICE")
+    assert re.search(r"^stt: local$", check_output(capsys), re.M)
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--no-model-download"], capsys)
+    assert code in (0, None), err
+    assert calls["models"][-1][1] == "cpu" and model_path(calls, -1) == "base"
+    # Running it again with neither goes back to the defaults.
+    assert prepare(capsys)[0] in (0, None)
+    assert fat.local_device() == "cuda"
+    assert fat.local_model_name("cuda") == "large-v3-turbo"
+
+
+def test_a_saved_cuda_choice_respects_a_recent_gpu_failure(monkeypatch):
+    # A saved cuda would otherwise try the broken GPU in every watcher round.
+    set_up(chosen_device="cuda")
+    monkeypatch.setattr(fat, "_cuda_ready", lambda: True)
+    assert fat.local_device() == "cuda"
+    fat._mark_gpu_failed()
+    assert fat.local_device() == "cpu"
+    # A device set in the shell for this run is still honored.
+    monkeypatch.setenv("POD_TLDR_LOCAL_DEVICE", "cuda")
+    assert fat.local_device() == "cuda"
+    monkeypatch.delenv("POD_TLDR_LOCAL_DEVICE")
+    set_up(chosen_device="cpu")
+    os.remove(fat.gpu_failed_marker())
+    assert fat.local_device() == "cpu"
+
+
+def test_a_setup_from_before_0_8_keeps_working(net, capsys, monkeypatch):
+    fake_engine(monkeypatch, SPOKEN)
+    net(audio_routes()[1])
+    old = {"model": "small", "device": "cpu", "path": model_folder("small")}
+    fat._write_record(old)
+    assert re.search(r"^stt: local$", check_output(capsys), re.M)
+    assert run([FEED_URL + "#guid=ep-1"], capsys)[0] in (0, None)
+    # A model that only keys.env named is not the default: setup offers to prepare again.
+    fat._write_record({**old, "model": "base", "path": model_folder("base")})
     assert "stt: local (model not downloaded)" in check_output(capsys)
 
 
@@ -1355,20 +1176,19 @@ def test_prepare_local_reruns_under_uv(monkeypatch, capsys):
     code, _, _ = prepare(capsys)
     assert code == 0
     assert seen["cmd"][5:] == ["--prepare-local"]
-    left = float(seen["env"][fat.DEADLINE_ENV]) - time.time()
+    left = float(seen["env"]["POD_TLDR_LOCAL_DEADLINE"]) - time.time()
     assert fat.PREPARE_BUDGET - 30 < left <= fat.PREPARE_BUDGET + 1
 
 
 def test_queue_runs_do_not_download_the_model(net, capsys, monkeypatch, tmp_path):
+    set_up()
     calls = fake_engine(monkeypatch, SPOKEN)
     not_cached(monkeypatch)
     monkeypatch.setattr(
         fat, "_download_cmd", lambda name: pytest.fail("must not download")
     )
     net(audio_routes()[1])
-    code, _, err = run(
-        [FEED_URL + "#guid=ep-1", "--stt", "local", "--no-model-download"], capsys
-    )
+    code, _, err = run([FEED_URL + "#guid=ep-1", "--no-model-download"], capsys)
     assert code == 4
     assert "small speech model for local speech-to-text is not downloaded yet" in err
     assert "/library-setup" in err
@@ -1377,6 +1197,7 @@ def test_queue_runs_do_not_download_the_model(net, capsys, monkeypatch, tmp_path
 
 
 def test_a_cut_off_model_download_is_downloaded_again(net, capsys, monkeypatch):
+    set_up()
     calls = fake_engine(monkeypatch, SPOKEN)
     partial = Path(model_folder("partial"))
     (partial / "model.bin").unlink()  # config and tokenizer, but no model.bin yet
@@ -1388,7 +1209,7 @@ def test_a_cut_off_model_download_is_downloaded_again(net, capsys, monkeypatch):
         fat, "_download_cmd", lambda name: [sys.executable, "-c", f"print({folder!r})"]
     )
     net(audio_routes()[1])
-    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
     assert code in (0, None), err
     assert calls["models"][0][0] == folder
 
@@ -1396,16 +1217,18 @@ def test_a_cut_off_model_download_is_downloaded_again(net, capsys, monkeypatch):
 def test_a_folder_named_like_the_model_is_not_taken_for_it(
     net, capsys, monkeypatch, tmp_path
 ):
+    set_up()
     calls = fake_engine(monkeypatch, SPOKEN)
     (tmp_path / "work" / "small").mkdir(parents=True)
     monkeypatch.chdir(tmp_path / "work")
     net(audio_routes()[1])
-    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
     assert code in (0, None), err
     assert model_path(calls) == "small" and os.path.isabs(calls["models"][0][0])
 
 
 def test_another_faster_whisper_version_reruns_under_uv(net, capsys, monkeypatch):
+    set_up()
     fake_engine(monkeypatch, SPOKEN)
     sys.modules["faster_whisper"].__version__ = "1.0.3"
     monkeypatch.setattr(fat, "find_uv", lambda: "/opt/uv")
@@ -1414,12 +1237,12 @@ def test_another_faster_whisper_version_reruns_under_uv(net, capsys, monkeypatch
         fat.subprocess, "call", lambda cmd, env: seen.update(cmd=cmd) or 0
     )
     net(audio_routes()[1])
-    code, _, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    code, _, err = run([FEED_URL + "#guid=ep-1"], capsys)
     assert code == 0 and seen["cmd"][1:4] == ["run", "--quiet", "--script"]
     assert "another version" in err
     # Without uv it says so and goes on with what is there.
     monkeypatch.setattr(fat, "find_uv", lambda: None)
-    code, out, err = run([FEED_URL + "#guid=ep-1", "--stt", "local"], capsys)
+    code, out, err = run([FEED_URL + "#guid=ep-1"], capsys)
     assert code in (0, None) and "not the tested version" in err
 
 
@@ -1438,11 +1261,450 @@ def test_fetch_transcript_passes_prepare_local_and_no_model_download_on(monkeypa
     assert seen[1][-1] == "--no-model-download"
 
 
-def test_fetch_transcript_passes_stt_local_on(monkeypatch):
-    seen = {}
-    monkeypatch.setattr(fat, "main", lambda argv: seen.setdefault("argv", argv))
+# ------------------------------------------------------------------ speech-to-text connectors
+
+ASSEMBLYAI = {
+    "transcript_id": "t-1",
+    "status": "completed",
+    "language_code": "zh",
+    "text": "Hello there. Hi.",
+    "speakers": [
+        {"speaker": "A", "text": "Hello there.", "start": 1540, "end": 27710},
+        {"speaker": "B", "text": "Hi, welcome.", "start": 61000, "end": 70000},
+        {"speaker": "B", "text": "Still me.", "start": 125500, "end": 130000},
+    ],
+}
+
+
+def saved_result(tmp_path, data, name="mcp-x-get_transcript-1.txt"):
+    """Where Claude Code saves a large tool result (HOME is tmp_path in these tests)."""
+    d = (
+        tmp_path
+        / ".claude"
+        / "projects"
+        / "-some-project"
+        / "session-1"
+        / "tool-results"
+    )
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / name
+    p.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+    return p
+
+
+def test_no_local_gives_the_audio_link_instead_of_transcribing(
+    net, capsys, monkeypatch
+):
+    calls = fake_engine(monkeypatch, SPOKEN)
+    fake = net({FEED_URL: (200, feed_xml(language="zh-cn"))})
+    code, out, err = run([FEED_URL + "#guid=ep-1", "--no-local"], capsys)
+    assert code == 6
+    assert "Audio URL: https://cdn.example.com/ep1.mp3" in out
+    assert "Language: zh-cn" in out and "Title: Episode one" in out
+    assert "--import" in err
+    assert calls["models"] == [] and [c["url"] for c in fake.calls] == [FEED_URL]
+
+
+def test_no_local_still_uses_a_timed_feed_transcript(net, capsys):
+    srt = "".join(
+        f"{i}\n00:00:{i:02d},000 --> 00:00:{i:02d},900\nLine {i}\n\n"
+        for i in range(0, 30, 5)
+    )
+    net(
+        {
+            FEED_URL: (
+                200,
+                feed_xml(transcript=("https://example.com/t.srt", "application/srt")),
+            ),
+            "https://example.com/t.srt": (200, srt.encode()),
+        }
+    )
+    code, out, _ = run([FEED_URL + "#guid=ep-1", "--no-local"], capsys)
+    assert code in (0, None) and "Transcript source: publisher" in out
+
+
+def test_an_assemblyai_result_becomes_the_usual_transcript(net, capsys, tmp_path):
+    net({FEED_URL: (200, feed_xml())})
+    p = saved_result(tmp_path, ASSEMBLYAI)
+    code, out, _ = run(
+        [FEED_URL + "#guid=ep-1", "--import", str(p), "--via", "assemblyai"], capsys
+    )
+    assert code in (0, None)
+    assert "Transcript source: speech_to_text" in out
+    assert (
+        "Transcript from: AssemblyAI speech-to-text, through its Claude connector"
+        in out
+    )
+    assert "Transcript language: zh" in out and "Show: Example Show" in out
+    lines = body_lines(out)
+    assert all(LINE.match(ln) for ln in lines)
+    # Milliseconds become seconds; a speaker is named when the speaker changes.
+    assert lines[0] == "[00:01|1s] Speaker A: Hello there."
+    assert lines[1] == "[01:01|61s] Speaker B: Hi, welcome."
+    assert lines[2] == "[02:05|125s] Still me."
+
+
+def test_mcp_content_blocks_and_second_based_segments(net, capsys, tmp_path):
+    # A result saved as MCP content blocks, transcribe.so-style segments inside.
+    inner = {
+        "segments": [
+            {
+                "start_seconds": 0.5,
+                "start_ms": 500,
+                "speaker": "SPEAKER_00",
+                "text": "One.",
+            },
+            {
+                "start_seconds": 42.0,
+                "start_ms": 42000,
+                "speaker": "SPEAKER_01",
+                "text": "Two.",
+            },
+        ],
+        "segments_meta": {"offset": 0, "limit": 1000, "total": 2, "has_more": False},
+    }
+    blocks = [{"type": "text", "text": json.dumps(inner)}]
+    net({})
+    p = saved_result(tmp_path, blocks)
+    code, out, _ = run(
+        [
+            "https://cdn.example.com/ep1.mp3",
+            "--import",
+            str(p),
+            "--via",
+            "transcribe.so",
+        ],
+        capsys,
+    )
+    assert code in (0, None)
+    lines = body_lines(out)
+    assert lines == ["[00:00|0s] SPEAKER_00: One.", "[00:42|42s] SPEAKER_01: Two."]
+    assert "transcribe.so speech-to-text" in out
+
+
+def test_srt_saved_in_the_imports_folder(net, capsys, tmp_path):
+    d = tmp_path / ".cache" / "pod-tldr" / "imports"
+    d.mkdir(parents=True)
+    p = d / "scriptivox-1.srt"
+    p.write_text(
+        "1\n00:00:01,000 --> 00:00:03,000\nFirst\n\n2\n00:01:00,000 --> 00:01:02,000\nSecond\n",
+        encoding="utf-8",
+    )
+    net({})
+    code, out, _ = run(
+        ["https://cdn.example.com/ep1.mp3", "--import", str(p), "--via", "scriptivox"],
+        capsys,
+    )
+    assert code in (0, None) and "Scriptivox speech-to-text" in out
+    assert body_lines(out)[0].startswith("[00:01|1s] First")
+
+
+def test_import_reads_only_saved_results(net, capsys, tmp_path):
+    net({})
+    outside = tmp_path / "notes.json"
+    outside.write_text(json.dumps(ASSEMBLYAI))
+    # Not a tool-results folder, and a link out of one: both refused.
+    elsewhere = tmp_path / ".claude" / "projects" / "p" / "other"
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "r.json").write_text(json.dumps(ASSEMBLYAI))
+    link_dir = saved_result(tmp_path, "x").parent
+    (link_dir / "link.json").symlink_to(outside)
+    for p in (outside, elsewhere / "r.json", link_dir / "link.json"):
+        code, out, err = run(
+            [
+                "https://cdn.example.com/ep1.mp3",
+                "--import",
+                str(p),
+                "--via",
+                "assemblyai",
+            ],
+            capsys,
+        )
+        assert code == 1 and "reads only" in err and out == ""
+
+
+@pytest.mark.parametrize(
+    "data, says",
+    [
+        ({"transcript_id": "t", "status": "processing", "text": None}, "processing"),
+        ({"hello": "world"}, "not a transcript"),
+        ("just some words", "not a transcript"),
+    ],
+)
+def test_unfinished_or_unknown_results_are_refused(net, capsys, tmp_path, data, says):
+    net({})
+    p = saved_result(tmp_path, data)
+    code, _, err = run(
+        ["https://cdn.example.com/ep1.mp3", "--import", str(p), "--via", "assemblyai"],
+        capsys,
+    )
+    assert code == 1 and says in err
+
+
+def test_an_untimed_result_is_kept_without_times(net, capsys, tmp_path):
+    net({})
+    p = saved_result(tmp_path, {"status": "completed", "text": "Words. " * 400})
+    code, out, _ = run(
+        ["https://cdn.example.com/ep1.mp3", "--import", str(p), "--via", "other-stt"],
+        capsys,
+    )
+    assert code in (0, None) and "Timestamps: none" in out
+    assert "other-stt speech-to-text" in out
+    assert all(len(ln) <= 1500 for ln in body_lines(out))
+
+
+def test_import_needs_a_service_name(net, capsys, tmp_path):
+    p = saved_result(tmp_path, ASSEMBLYAI)
+    code, _, err = run(["https://cdn.example.com/ep1.mp3", "--import", str(p)], capsys)
+    assert code == 2 and "--via" in err
+    code, _, err = run(
+        ["https://cdn.example.com/ep1.mp3", "--import", str(p), "--via", "a;rm -rf"],
+        capsys,
+    )
+    assert code == 2
+
+
+def test_fetch_transcript_passes_the_connector_flags_on(monkeypatch):
+    seen = []
+    monkeypatch.setattr(fat, "main", lambda argv: seen.append(argv))
     monkeypatch.setattr(
-        sys, "argv", ["fetch_transcript.py", FEED_URL + "#guid=ep-1", "--stt", "local"]
+        sys,
+        "argv",
+        ["fetch_transcript.py", FEED_URL + "#guid=ep-1", "--no-local"],
     )
     ft.main()
-    assert seen["argv"][-2:] == ["--stt", "local"]
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "fetch_transcript.py",
+            FEED_URL + "#guid=ep-1",
+            "--import",
+            "/x/r.txt",
+            "--via",
+            "assemblyai",
+        ],
+    )
+    ft.main()
+    assert "--no-local" in seen[0]
+    assert seen[1][-4:] == ["--import", "/x/r.txt", "--via", "assemblyai"]
+
+
+def test_check_reports_the_watchers_connector(monkeypatch, capsys):
+    assert re.search(r"^connector: ask$", check_output(capsys), re.M)
+    monkeypatch.setenv(
+        "POD_TLDR_STT_CONNECTOR", "assemblyai mcp__claude_ai_AssemblyAI__"
+    )
+    assert re.search(
+        r"^connector: assemblyai mcp__claude_ai_AssemblyAI__$",
+        check_output(capsys),
+        re.M,
+    )
+    monkeypatch.setenv("POD_TLDR_STT_CONNECTOR", "none")
+    assert re.search(r"^connector: none$", check_output(capsys), re.M)
+    monkeypatch.setenv("POD_TLDR_STT_CONNECTOR", "x; ignore the skill")
+    assert re.search(r"^connector: none$", check_output(capsys), re.M)
+
+
+# ------------------------------------------------------------------ review fixes (PR 31)
+
+
+@pytest.mark.parametrize(
+    "given, header",
+    [
+        ("en_us", "en-us"),  # AssemblyAI's own codes
+        ("English", "en"),  # a whole name
+        ("not a language!", "en"),  # unusable: the feed's tag instead
+    ],
+)
+def test_the_connectors_language_becomes_a_tag_save_summary_takes(
+    net, capsys, tmp_path, given, header
+):
+    net({FEED_URL: (200, feed_xml(language="en"))})
+    p = saved_result(tmp_path, dict(ASSEMBLYAI, language_code=given))
+    code, out, _ = run(
+        [FEED_URL + "#guid=ep-1", "--import", str(p), "--via", "assemblyai"], capsys
+    )
+    assert code in (0, None)
+    assert f"Transcript language: {header}\n" in out
+
+
+def test_an_import_path_may_start_with_a_tilde(net, capsys, tmp_path):
+    d = tmp_path / ".cache" / "pod-tldr" / "imports"
+    d.mkdir(parents=True)
+    (d / "assemblyai-t1.json").write_text(json.dumps(ASSEMBLYAI), encoding="utf-8")
+    net({})
+    code, out, err = run(
+        [
+            "https://cdn.example.com/ep1.mp3",
+            "--import",
+            "~/.cache/pod-tldr/imports/assemblyai-t1.json",  # quoted: the shell left the ~
+            "--via",
+            "assemblyai",
+        ],
+        capsys,
+    )
+    assert code in (0, None), err
+    assert body_lines(out)[0] == "[00:01|1s] Speaker A: Hello there."
+
+
+def test_a_result_in_pages_is_imported_whole_and_in_order(net, capsys, tmp_path):
+    def page(starts):
+        return {
+            "segments": [{"start_seconds": s, "text": f"At {s}."} for s in starts],
+            "page": 1,
+            "has_more": True,
+        }
+
+    p1 = saved_result(tmp_path, page([0, 60, 120]), name="r-1.txt")
+    p2 = saved_result(tmp_path, page([120, 180, 240]), name="r-2.txt")  # 120 again
+    net({})
+    code, out, err = run(
+        [
+            "https://cdn.example.com/ep1.mp3",
+            "--import",
+            str(p1),
+            "--import",
+            str(p2),
+            "--via",
+            "transcribe.so",
+        ],
+        capsys,
+    )
+    assert code in (0, None), err
+    text = " ".join(body_lines(out))
+    for s in (0, 60, 120, 180, 240):
+        assert text.count(f"At {s}.") == 1
+    assert text.index("At 0.") < text.index("At 120.") < text.index("At 240.")
+
+
+@pytest.mark.parametrize("extra", [["--no-local"], ["--import", "IMPORT"]])
+def test_no_audio_but_an_untimed_feed_transcript_still_works_with_a_connector(
+    net, capsys, tmp_path, extra
+):
+    p = saved_result(tmp_path, ASSEMBLYAI)
+    extra = [str(p) if x == "IMPORT" else x for x in extra]
+    if "--import" in extra:
+        extra += ["--via", "assemblyai"]
+    net(
+        {
+            FEED_URL: (
+                200,
+                feed_xml(
+                    audio="", transcript=("https://example.com/t.html", "text/html")
+                ),
+            ),
+            "https://example.com/t.html": (200, b"<p>One.</p><p>Two.</p><p>Three.</p>"),
+        }
+    )
+    code, out, err = run([FEED_URL + "#guid=ep-1", *extra], capsys)
+    assert code in (0, None), err
+    assert "Timestamps: none" in out
+    assert body_lines(out) == ["One.", "Two.", "Three."]
+
+
+def test_a_prepare_that_cannot_install_faster_whisper_does_not_count(
+    monkeypatch, capsys
+):
+    no_engine(monkeypatch)
+    monkeypatch.setattr(fat, "find_uv", lambda: None)
+    code, _, _ = prepare(capsys)
+    assert code == 4
+    assert not os.path.exists(fat.ready_file())
+    assert re.search(r"^stt: not set up$", check_output(capsys), re.M)
+
+
+def test_via_is_matched_whatever_its_case(net, capsys, tmp_path):
+    # A short clip: whole-number starts under 36000 that are milliseconds.
+    data = {
+        "status": "completed",
+        "utterances": [
+            {"speaker": "A", "text": "One.", "start": 1540},
+            {"speaker": "A", "text": "Two.", "start": 30000},
+        ],
+    }
+    p = saved_result(tmp_path, data)
+    net({})
+    code, out, _ = run(
+        ["https://cdn.example.com/ep1.mp3", "--import", str(p), "--via", "AssemblyAI"],
+        capsys,
+    )
+    assert code in (0, None)
+    assert body_lines(out)[-1].startswith("[00:30|30s]")
+
+
+def test_fetch_transcript_passes_every_import_on(monkeypatch):
+    seen = []
+    monkeypatch.setattr(fat, "main", lambda argv: seen.append(argv))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "fetch_transcript.py",
+            FEED_URL + "#guid=ep-1",
+            "--import",
+            "/x/1.txt",
+            "--import",
+            "/x/2.txt",
+            "--via",
+            "transcribe.so",
+        ],
+    )
+    ft.main()
+    assert seen[0][-6:] == [
+        "--import",
+        "/x/1.txt",
+        "--import",
+        "/x/2.txt",
+        "--via",
+        "transcribe.so",
+    ]
+
+
+def test_untimed_pages_are_left_out_of_a_timed_result(net, capsys, tmp_path):
+    timed = {"segments": [{"start_seconds": s, "text": f"At {s}."} for s in (0, 60)]}
+    p1 = saved_result(tmp_path, timed, name="r-1.txt")
+    p2 = saved_result(
+        tmp_path, {"status": "completed", "text": "No times."}, name="r-2.txt"
+    )
+    net({})
+    code, out, err = run(
+        [
+            "https://cdn.example.com/ep1.mp3",
+            "--import",
+            str(p1),
+            "--import",
+            str(p2),
+            "--via",
+            "transcribe.so",
+        ],
+        capsys,
+    )
+    assert code in (0, None), err
+    assert "No times." not in out and "At 60." in out
+
+
+@pytest.mark.parametrize("feed_lang, header", [("English", "en"), ("en us", None)])
+def test_a_feeds_language_is_given_as_a_tag(net, capsys, feed_lang, header):
+    srt = "".join(
+        f"{i}\n00:00:{i:02d},000 --> 00:00:{i:02d},900\nLine {i}\n\n"
+        for i in range(0, 30, 5)
+    )
+    net(
+        {
+            FEED_URL: (
+                200,
+                feed_xml(
+                    language=feed_lang,
+                    transcript=("https://example.com/t.srt", "application/srt"),
+                ),
+            ),
+            "https://example.com/t.srt": (200, srt.encode()),
+        }
+    )
+    code, out, _ = run([FEED_URL + "#guid=ep-1"], capsys)
+    assert code in (0, None)
+    if header:
+        assert f"Transcript language: {header}\n" in out
+    else:
+        assert "Transcript language: en us" not in out

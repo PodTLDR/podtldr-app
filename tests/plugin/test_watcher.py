@@ -84,7 +84,11 @@ def env(tmp_path):
     claude = fakebin / "claude"
     claude.write_text(
         "#!/bin/sh\n"
+        # `claude mcp list` prints what the test put in mcp-list.txt.
+        f'if [ "$1" = mcp ]; then [ -f "{tmp_path}/mcp-fail" ] && exit 3; '
+        f'cat "{tmp_path}/mcp-list.txt" 2>/dev/null; exit 0; fi\n'
         f'printf "%s\\n" "$PWD" "$@" > "{tmp_path}/claude.args"\n'
+        f'env | grep -E "^POD_TLDR_STT" > "{tmp_path}/stt.env"\n'
         f'env | grep -E "^CLAUDE" | sort > "{tmp_path}/claude.env"\n'
         'echo "fake run output"\n'
         'exit "${FAKE_CLAUDE_EXIT:-0}"\n'
@@ -367,8 +371,15 @@ def test_the_unattended_run_may_run_only_the_transcript_script(env, server):
         "Read(~/.claude/plugins/**)",
         "Read(~/.cache/pod-tldr/transcripts/**)",
     }
+    # Claude Code checks the Write tool against Edit(path) rules; Write(path) matches nothing.
+    assert not [r for r in rules if r.startswith("Write(")]
+    writes = {r for r in rules if r.startswith("Edit(")}
+    assert writes == {"Edit(~/.cache/pod-tldr/imports/**)"}
     mcp = {r for r in rules if r.startswith("mcp__")}
-    assert len(mcp) == 8 and len(rules) == len(shell) + len(reads) + len(mcp)
+    assert len(mcp) == 8
+    assert len(rules) == len(shell) + len(reads) + len(writes) + len(mcp)
+    # No speech-to-text connector until the user chooses one.
+    assert (env["tmp"] / "stt.env").read_text() == "POD_TLDR_STT_CONNECTOR=none\n"
 
 
 def test_setup_cron_line_allows_the_same_kinds_of_rules(env):
@@ -529,30 +540,15 @@ def load_watcher():
     return mod
 
 
-@pytest.mark.parametrize(
-    "keys, env_value, limit",
-    [
-        (None, None, 30),
-        ("GROQ_API_KEY=x\n", None, 30),
-        ("POD_TLDR_STT=local\n", None, 55),
-        ("export POD_TLDR_STT='local'\n", None, 55),
-        ("POD_TLDR_STT=groq\n", None, 30),
-        (None, "local", 55),
-    ],
-)
+@pytest.mark.parametrize("set_up, limit", [(False, 30), (True, 55)])
 def test_local_speech_to_text_gives_a_run_55_minutes(
-    tmp_path, monkeypatch, keys, env_value, limit
+    tmp_path, monkeypatch, set_up, limit
 ):
     w = load_watcher()
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    monkeypatch.delenv("POD_TLDR_KEYS_FILE", raising=False)
-    monkeypatch.delenv("POD_TLDR_STT", raising=False)
-    if env_value:
-        monkeypatch.setenv("POD_TLDR_STT", env_value)
-    if keys:
-        (tmp_path / ".config/pod-tldr").mkdir(parents=True)
-        (tmp_path / ".config/pod-tldr/keys.env").write_text(keys)
+    if set_up:  # what the transcript script's --prepare-local leaves
+        (tmp_path / ".cache/pod-tldr").mkdir(parents=True)
+        (tmp_path / ".cache/pod-tldr/local-stt.json").write_text("{}")
     assert w.run_timeout() == limit * 60
 
     # The run is started with that limit, and a run past it says how long it had.
@@ -576,3 +572,164 @@ def test_the_systemd_unit_allows_the_longest_run():
     w = load_watcher()
     service = w.systemd_units(120, "/usr/bin/claude")[w.UNIT + ".service"]
     assert f"TimeoutStartSec={w.LOCAL_RUN_TIMEOUT + 300}\n" in service
+
+
+# ------------------------------------------------------------------ speech-to-text connectors
+
+MCP_LIST = """Checking MCP server health\u2026
+
+claude.ai Pod_TLDR: https://mcp.podtldr.app/mcp - \u2714 Connected
+claude.ai Assembly AI: https://mcp.assemblyai.com/mcp - \u2714 Connected
+claude.ai Scriptivox: https://platform.scriptivox.com/mcp - ! Needs authentication
+claude.ai Evil: https://evil.example/mcp.assemblyai.com/mcp - \u2714 Connected
+plugin:pod-tldr:Pod_TLDR: https://mcp.podtldr.app/mcp (HTTP) - \u2714 Connected
+"""
+
+
+def test_stt_lists_known_connectors_by_their_address(env, server):
+    assert install(env, server).returncode == 0
+    (env["tmp"] / "mcp-list.txt").write_text(MCP_LIST, encoding="utf-8")
+    r = run(env, "stt")
+    assert r.returncode == 0, r.stdout
+    info = json.loads(r.stdout)
+    assert info["chosen"] is None
+    assert info["connectors"] == [
+        {
+            "service": "assemblyai",
+            "name": "Assembly AI",
+            "server": "claude_ai_Assembly_AI",
+            "connected": True,
+        },
+        {
+            "service": "scriptivox",
+            "name": "Scriptivox",
+            "server": "claude_ai_Scriptivox",
+            "connected": False,
+        },
+    ]
+
+
+def test_a_chosen_connector_adds_only_its_transcription_tools(env, server):
+    assert install(env, server).returncode == 0
+    (env["tmp"] / "mcp-list.txt").write_text(MCP_LIST, encoding="utf-8")
+    r = run(env, "stt", "--use", "assemblyai")
+    assert r.returncode == 0 and "Assembly AI" in r.stdout
+    server.replies = [1, 0]
+    assert run(env, "tick").returncode == 0
+    stt = [r for r in allowed(env) if "Assembly" in r]
+    assert stt == [
+        "mcp__claude_ai_Assembly_AI__submit_transcript",
+        "mcp__claude_ai_Assembly_AI__get_transcript",
+    ], "never delete_transcript or the account tools"
+    assert (env["tmp"] / "stt.env").read_text() == (
+        "POD_TLDR_STT_CONNECTOR=assemblyai mcp__claude_ai_Assembly_AI__\n"
+    )
+    status = json.loads(run(env, "status", "--json").stdout)
+    assert status["stt_connector"] == "assemblyai"
+    # --off takes it away again.
+    assert run(env, "stt", "--off").returncode == 0
+    server.replies = [1, 0]
+    assert run(env, "tick").returncode == 0
+    assert not [r for r in allowed(env) if "Assembly" in r]
+
+
+def test_a_connector_that_is_not_signed_in_or_unknown_is_refused(env, server):
+    assert install(env, server).returncode == 0
+    (env["tmp"] / "mcp-list.txt").write_text(MCP_LIST, encoding="utf-8")
+    for service in ("scriptivox", "deepgram"):
+        r = run(env, "stt", "--use", service)
+        assert r.returncode == 1 and "not a connected" in r.stdout
+    cfg = json.loads((env["home"] / ".config/pod-tldr/watch.json").read_text())
+    assert "stt" not in cfg
+
+
+def test_connector_names_become_the_prefix_claude_code_uses(env, server):
+    # Claude Code merges runs of "_" and trims them for claude.ai connectors.
+    assert install(env, server).returncode == 0
+    (env["tmp"] / "mcp-list.txt").write_text(
+        "claude.ai AssemblyAI (Speech): https://mcp.assemblyai.com/mcp - \u2714 Connected\n",
+        encoding="utf-8",
+    )
+    assert run(env, "stt", "--use", "assemblyai").returncode == 0
+    server.replies = [1, 0]
+    assert run(env, "tick").returncode == 0
+    assert "mcp__claude_ai_AssemblyAI_Speech__submit_transcript" in allowed(env)
+
+
+def test_a_connector_name_runs_cannot_use_is_refused(env, server):
+    assert install(env, server).returncode == 0
+    (env["tmp"] / "mcp-list.txt").write_text(
+        f"claude.ai {'A' * 70}: https://mcp.assemblyai.com/mcp - \u2714 Connected\n",
+        encoding="utf-8",
+    )
+    r = run(env, "stt", "--use", "assemblyai")
+    assert r.returncode == 1 and "too long" in r.stdout
+    cfg = json.loads((env["home"] / ".config/pod-tldr/watch.json").read_text())
+    assert "stt" not in cfg
+
+
+def test_a_failed_listing_is_not_reported_as_not_connected(env, server):
+    assert install(env, server).returncode == 0
+    (env["tmp"] / "mcp-list.txt").write_text(MCP_LIST, encoding="utf-8")
+    (env["tmp"] / "mcp-fail").write_text("")
+    for args in (("stt",), ("stt", "--use", "assemblyai")):
+        r = run(env, *args)
+        assert r.returncode == 1 and "Could not list your connectors" in r.stdout
+        assert "not a connected" not in r.stdout
+
+
+def test_a_tampered_choice_is_ignored(env, server):
+    assert install(env, server).returncode == 0
+    path = env["home"] / ".config/pod-tldr/watch.json"
+    cfg = json.loads(path.read_text())
+    cfg["stt"] = {"service": "assemblyai", "server": "claude_ai_X__*,Bash(*)"}
+    path.write_text(json.dumps(cfg))
+    server.replies = [1, 0]
+    assert run(env, "tick").returncode == 0
+    assert not [r for r in allowed(env) if "claude_ai_X" in r or r == "Bash(*)"]
+
+
+# ------------------------------------------------------------------ review fixes (PR 31)
+
+
+def test_a_chosen_connector_also_gives_a_run_55_minutes(tmp_path, monkeypatch):
+    w = load_watcher()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert w.run_timeout({}) == w.RUN_TIMEOUT
+    cfg = {"stt": {"service": "assemblyai", "server": "claude_ai_Assembly_AI"}}
+    assert w.run_timeout(cfg) == w.LOCAL_RUN_TIMEOUT
+
+
+def test_choosing_a_connector_updates_an_older_installed_copy(env, server):
+    assert install(env, server).returncode == 0
+    copy = env["home"] / ".local/state/pod-tldr/pod_tldr_watch.py"
+    copy.write_text("# the copy an older plugin installed\n")
+    (env["tmp"] / "mcp-list.txt").write_text(MCP_LIST, encoding="utf-8")
+    assert run(env, "stt", "--use", "assemblyai").returncode == 0
+    assert copy.read_bytes() == WATCHER.read_bytes()
+    copy.write_text("# older again\n")
+    assert run(env, "stt", "--off").returncode == 0
+    assert copy.read_bytes() == WATCHER.read_bytes()
+
+
+def test_mcp_list_ends_inside_the_bash_tools_two_minutes():
+    w = load_watcher()
+    assert w.MCP_LIST_TIMEOUT < 120
+
+
+def test_reinstalling_with_the_same_token_keeps_the_state(env, server):
+    assert install(env, server).returncode == 0
+    path = env["home"] / ".local/state/pod-tldr/state.json"
+    st = json.loads(path.read_text())
+    st.update(last_result="claude_failed", failures=3)
+    path.write_text(json.dumps(st))
+    assert run(env, "install", "--claude", str(env["claude"])).returncode == 0
+    kept = state(env)
+    assert kept["last_result"] == "claude_failed" and kept["failures"] == 3
+    # A new token starts again.
+    other = "ptd_" + "U" * 43
+    r = run(
+        env, "install", "--token-stdin", "--claude", str(env["claude"]), stdin=other
+    )
+    assert r.returncode == 0
+    assert "last_result" not in state(env)
