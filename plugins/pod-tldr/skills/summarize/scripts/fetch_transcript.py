@@ -49,11 +49,16 @@ CERTIFICATES_HINT = (
     "on a Mac, run `Install Certificates.command` in its Applications folder once."
 )
 # The only variables passed to programs this script starts (yt-dlp, the user's
-# speech-to-text Python): where things are, language, proxy and certificates, the
-# speech model cache and this plugin's own settings. Nothing else, so no key.
+# speech-to-text Python): where things are (yt-dlp's config and the keyring for
+# --cookies-from-browser included), language, proxy and certificates, the speech
+# model cache and GPU, and this plugin's own settings. None is a key.
 CHILD_ENV_NAMES = (
     "PATH",
     "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TERM",
     "TMPDIR",
     "TMP",
     "TEMP",
@@ -62,6 +67,12 @@ CHILD_ENV_NAMES = (
     "LC_ALL",
     "LC_CTYPE",
     "LC_MESSAGES",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "NO_PROXY",
@@ -78,7 +89,6 @@ CHILD_ENV_NAMES = (
     "USERPROFILE",
     "APPDATA",
     "LOCALAPPDATA",
-    "XDG_CACHE_HOME",
     "HF_HOME",
     "HF_HUB_CACHE",
     "HF_HUB_OFFLINE",

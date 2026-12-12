@@ -320,23 +320,29 @@ SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
 def test_the_scripts_read_no_api_key():
     """The plugin directory refuses a plugin that reads a credential from the user's
     environment or files, or hands a started program the whole environment. Every
-    variable is read by a literal name, or by a name from a child_env allowlist."""
+    variable is read by a literal name, or through a CHILD_ENV_NAMES allowlist, and
+    none is a key."""
     plugin = SCRIPTS.parents[2]
+    whole_env = re.compile(
+        r"environ\.(items|copy|keys|values)\(|dict\(os\.environ|\*\*os\.environ"
+        r"|os\.environ\s*\||in os\.environ\s*[:)]"
+    )
     for path in plugin.rglob("*.py"):
+        if "vendor" in path.parts:
+            continue
         text = path.read_text()
-        reads = re.findall(r"environ(?:\.get\(|\[)\s*([^,)\]]+)", text)
-        for name in reads:
-            if (
-                name == "name"
-            ):  # child_env: os.environ[name] for name in CHILD_ENV_NAMES
+        for name in re.findall(r"environ(?:\.get\(|\[)\s*([^,)\]]+)", text):
+            if name == "name":  # only in child_env, checked below
+                assert "for name in CHILD_ENV_NAMES if name in os.environ" in text
                 continue
             assert re.fullmatch(r'"[A-Z_]+"', name), (path.name, name)
             assert not SECRET_NAME.search(name), (path.name, name)
         assert "keys.env" not in text and "getenv" not in text, path.name
-        assert not re.search(r"environ\.(items|copy)\(|dict\(os\.environ", text), (
-            path.name
-        )
-    assert not [n for n in ft.CHILD_ENV_NAMES if SECRET_NAME.search(n)]
+        assert not whole_env.search(text), path.name
+        for block in re.findall(r"CHILD_ENV_NAMES = \((.*?)\n\)", text, re.S):
+            names = re.findall(r'"([A-Za-z_]+)"', block)
+            assert names, path.name
+            assert not [n for n in names if SECRET_NAME.search(n)], path.name
 
 
 def test_started_programs_get_only_the_allowlisted_variables(monkeypatch):

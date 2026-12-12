@@ -117,20 +117,16 @@ STT_CONNECTORS = {
 }
 SERVER_RE = re.compile(r"^claude_ai_[A-Za-z0-9_-]{1,64}$")
 RUN_PROMPT = "/pod-tldr:run-queue"
-# The headless `claude` gets only the variables named here: where things are,
-# language, proxy and certificates, how Claude Code signs in (claude.ai, the
-# Anthropic API, Bedrock or Vertex) and this plugin's own settings. Any other
-# CLAUDE* variable is left out: ones set by a Claude session that ran `tick` by
-# hand (CLAUDECODE, CLAUDE_CODE_*, CLAUDE_AGENT_SDK_*, ...) can change what the
-# child sees, even rename its MCP tools so the allow rules stop matching.
-KEEP_CLAUDE_ENV = (
-    "CLAUDE_CONFIG_DIR",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-    "CLAUDE_CODE_USE_FOUNDRY",
-)
-CHILD_ENV_NAMES = KEEP_CLAUDE_ENV + (
+# The headless `claude` gets only the variables named here, the same ones the
+# transcript script passes to its own programs (it runs under this `claude`):
+# where things are, language, proxy and certificates, the speech model cache and
+# this plugin's settings. No key and no sign-in: Claude Code finds its own in
+# CLAUDE_CONFIG_DIR (claude.ai login, settings.json `env`, apiKeyHelper) and in
+# ~/.aws or gcloud, as it does on the timer, whose unit sets only PATH. Every
+# other CLAUDE* variable is left out: ones set by a Claude session that ran
+# `tick` by hand (CLAUDECODE, CLAUDE_CODE_*, ...) can change what the child sees,
+# even rename its MCP tools so the allow rules stop matching.
+CHILD_ENV_NAMES = (
     "PATH",
     "HOME",
     "USER",
@@ -150,6 +146,7 @@ CHILD_ENV_NAMES = KEEP_CLAUDE_ENV + (
     "XDG_DATA_HOME",
     "XDG_STATE_HOME",
     "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "NO_PROXY",
@@ -161,31 +158,26 @@ CHILD_ENV_NAMES = KEEP_CLAUDE_ENV + (
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
     "REQUESTS_CA_BUNDLE",
-    "NODE_EXTRA_CA_CERTS",
+    "CURL_CA_BUNDLE",
     "SYSTEMROOT",
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_BASE_URL",
-    "ANTHROPIC_MODEL",
-    "ANTHROPIC_BEDROCK_BASE_URL",
-    "ANTHROPIC_VERTEX_BASE_URL",
-    "ANTHROPIC_VERTEX_PROJECT_ID",
-    "AWS_PROFILE",
-    "AWS_REGION",
-    "AWS_DEFAULT_REGION",
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
-    "AWS_BEARER_TOKEN_BEDROCK",
-    "AWS_CONFIG_FILE",
-    "AWS_SHARED_CREDENTIALS_FILE",
-    "CLOUD_ML_REGION",
-    "GOOGLE_APPLICATION_CREDENTIALS",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "HF_HOME",
+    "HF_HUB_CACHE",
+    "HF_HUB_OFFLINE",
+    "HF_ENDPOINT",
+    "CUDA_VISIBLE_DEVICES",
+    "LD_LIBRARY_PATH",
+    "OMP_NUM_THREADS",
+    "CLAUDE_CONFIG_DIR",
     "POD_TLDR_ALLOW_PRIVATE",
     "POD_TLDR_MAX_AUDIO_MB",
     "POD_TLDR_LOCAL_STT_TIMEOUT",
     "POD_TLDR_LOCAL_MODEL",
     "POD_TLDR_LOCAL_DEVICE",
+    "NODE_EXTRA_CA_CERTS",
+    "NODE_USE_SYSTEM_CA",
 )
 
 # Exit codes the setup skill reads.
