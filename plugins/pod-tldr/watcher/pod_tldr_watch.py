@@ -379,12 +379,25 @@ def allowed_tools(scripts: list, stt: tuple | None = None) -> str:
 
 
 def server_name(display: str) -> str:
-    """How a headless run names a claude.ai connector's tools: mcp__claude_ai_<name>__<tool>."""
-    return "claude_ai_" + re.sub(r"[^A-Za-z0-9_-]", "_", display.strip())
+    """How a headless run names a claude.ai connector's tools: mcp__<server>__<tool>.
+
+    Claude Code turns the server name "claude.ai <display>" into its tool prefix by
+    replacing each character outside [A-Za-z0-9_-] with "_", and, for claude.ai
+    connectors, merging runs of "_" and trimming them from the ends:
+    "AssemblyAI (Speech)" -> claude_ai_AssemblyAI_Speech."""
+    name = re.sub(r"[^A-Za-z0-9_-]", "_", "claude.ai " + display.strip())
+    return re.sub(r"_+", "_", name).strip("_")
+
+
+class ListFailed(Exception):
+    """`claude mcp list` could not be run or did not finish."""
 
 
 def connected_stt(claude: str) -> list:
-    """The known speech-to-text connectors `claude mcp list` shows as connected."""
+    """The known speech-to-text connectors `claude mcp list` shows as connected.
+
+    Raises ListFailed when the listing itself fails, so that is not mistaken for
+    "no connector"."""
     try:
         p = subprocess.run(
             [claude, "mcp", "list"],
@@ -395,8 +408,10 @@ def connected_stt(claude: str) -> list:
             # Inside the Bash tool's 2-minute limit, so `stt` always prints its answer.
             timeout=MCP_LIST_TIMEOUT,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return []
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ListFailed(str(e) or type(e).__name__) from None
+    if p.returncode != 0:
+        raise ListFailed(f"claude mcp list exited with {p.returncode}")
     found = []
     for line in p.stdout.decode("utf-8", "replace").splitlines():
         m = re.match(r"^claude\.ai (.+?): (https://\S+) - (.*)$", line.strip())
@@ -905,7 +920,11 @@ def stt(args: argparse.Namespace) -> int:
     if not claude or not os.path.exists(claude):
         print("claude was not found; run /library-setup again.")
         return NO_CLAUDE
-    found = connected_stt(claude)
+    try:
+        found = connected_stt(claude)
+    except ListFailed as e:
+        print(f"Could not list your connectors ({e}). Try again in a minute.")
+        return FAILED
     if not args.use:
         chosen = stt_choice(cfg)
         print(
@@ -925,8 +944,15 @@ def stt(args: argparse.Namespace) -> int:
             "sign in, then try again."
         )
         return FAILED
-    cfg["stt"] = {"service": match["service"], "server": match["server"]}
-    _write_json(config_path(), cfg)
+    new = dict(cfg, stt={"service": match["service"], "server": match["server"]})
+    if not stt_choice(new):
+        print(
+            f"The connector name {match['name']!r} is too long or unusual for queue "
+            "runs to use. Rename it in claude.ai under Settings > Connectors "
+            "(up to 64 letters, digits, spaces, - or _), then try again."
+        )
+        return FAILED
+    _write_json(config_path(), new)
     refresh_installed_copy()
     print(
         f"Queue runs will use {match['name']} for podcast episodes with no "

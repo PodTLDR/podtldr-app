@@ -85,7 +85,8 @@ def env(tmp_path):
     claude.write_text(
         "#!/bin/sh\n"
         # `claude mcp list` prints what the test put in mcp-list.txt.
-        f'if [ "$1" = mcp ]; then cat "{tmp_path}/mcp-list.txt" 2>/dev/null; exit 0; fi\n'
+        f'if [ "$1" = mcp ]; then [ -f "{tmp_path}/mcp-fail" ] && exit 3; '
+        f'cat "{tmp_path}/mcp-list.txt" 2>/dev/null; exit 0; fi\n'
         f'printf "%s\\n" "$PWD" "$@" > "{tmp_path}/claude.args"\n'
         f'env | grep -E "^POD_TLDR_STT" > "{tmp_path}/stt.env"\n'
         f'env | grep -E "^CLAUDE" | sort > "{tmp_path}/claude.env"\n'
@@ -640,6 +641,41 @@ def test_a_connector_that_is_not_signed_in_or_unknown_is_refused(env, server):
         assert r.returncode == 1 and "not a connected" in r.stdout
     cfg = json.loads((env["home"] / ".config/pod-tldr/watch.json").read_text())
     assert "stt" not in cfg
+
+
+def test_connector_names_become_the_prefix_claude_code_uses(env, server):
+    # Claude Code merges runs of "_" and trims them for claude.ai connectors.
+    assert install(env, server).returncode == 0
+    (env["tmp"] / "mcp-list.txt").write_text(
+        "claude.ai AssemblyAI (Speech): https://mcp.assemblyai.com/mcp - \u2714 Connected\n",
+        encoding="utf-8",
+    )
+    assert run(env, "stt", "--use", "assemblyai").returncode == 0
+    server.replies = [1, 0]
+    assert run(env, "tick").returncode == 0
+    assert "mcp__claude_ai_AssemblyAI_Speech__submit_transcript" in allowed(env)
+
+
+def test_a_connector_name_runs_cannot_use_is_refused(env, server):
+    assert install(env, server).returncode == 0
+    (env["tmp"] / "mcp-list.txt").write_text(
+        f"claude.ai {'A' * 70}: https://mcp.assemblyai.com/mcp - \u2714 Connected\n",
+        encoding="utf-8",
+    )
+    r = run(env, "stt", "--use", "assemblyai")
+    assert r.returncode == 1 and "too long" in r.stdout
+    cfg = json.loads((env["home"] / ".config/pod-tldr/watch.json").read_text())
+    assert "stt" not in cfg
+
+
+def test_a_failed_listing_is_not_reported_as_not_connected(env, server):
+    assert install(env, server).returncode == 0
+    (env["tmp"] / "mcp-list.txt").write_text(MCP_LIST, encoding="utf-8")
+    (env["tmp"] / "mcp-fail").write_text("")
+    for args in (("stt",), ("stt", "--use", "assemblyai")):
+        r = run(env, *args)
+        assert r.returncode == 1 and "Could not list your connectors" in r.stdout
+        assert "not a connected" not in r.stdout
 
 
 def test_a_tampered_choice_is_ignored(env, server):

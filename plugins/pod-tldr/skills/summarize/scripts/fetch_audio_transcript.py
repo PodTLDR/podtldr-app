@@ -929,11 +929,17 @@ def _cuda_ready():
 
 def local_device():
     forced = os.environ.get("POD_TLDR_LOCAL_DEVICE", "").strip().lower()
-    forced = forced or _setup_record().get("chosen_device")
     if forced in ("cpu", "cuda"):
-        return forced
+        return forced  # set in the shell for this run: always honored
+    saved = _setup_record().get("chosen_device")
+    if saved == "cpu":
+        return "cpu"
     if os.path.exists(gpu_failed_marker()):
-        return "cpu"  # the GPU failed in the last 3 days: do not try it every run
+        # The GPU failed in the last 3 days: do not try it every run, even when
+        # --prepare-local saved cuda.
+        return "cpu"
+    if saved == "cuda":
+        return "cuda"
     return "cuda" if _cuda_ready() else "cpu"
 
 

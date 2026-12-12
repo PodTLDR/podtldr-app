@@ -124,7 +124,7 @@ With the library page open beside a Claude Code session (for example in the Clau
 
 ### Upgrading to 0.8.0
 
-Podcasts are now transcribed only on your computer. Groq and Alibaba Cloud keys are no longer supported, and the plugin no longer reads `~/.config/pod-tldr/keys.env`.
+Groq and Alibaba Cloud keys are no longer supported, and the plugin no longer reads `~/.config/pod-tldr/keys.env`. Podcasts are transcribed on your computer, or by a speech-to-text connector you add in Claude (see [Speech-to-text connectors](#speech-to-text-connectors)).
 
 - **You used a key:** run `/library-setup` and say yes to podcasts. Until then, episodes whose feed has no transcript fail with a message. You can delete `keys.env`, and revoke the key if nothing else uses it.
 - **You already used local speech-to-text:** it keeps working. If `keys.env` set `POD_TLDR_LOCAL_MODEL` or `POD_TLDR_LOCAL_DEVICE`, run `--prepare-local` once with them set in your shell (see [Podcasts](#podcasts)).

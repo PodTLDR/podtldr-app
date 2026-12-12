@@ -1083,6 +1083,22 @@ def test_prepare_local_remembers_the_chosen_model_and_device(net, capsys, monkey
     assert fat.local_model_name("cuda") == "large-v3-turbo"
 
 
+def test_a_saved_cuda_choice_respects_a_recent_gpu_failure(monkeypatch):
+    # A saved cuda would otherwise try the broken GPU in every watcher round.
+    set_up(chosen_device="cuda")
+    monkeypatch.setattr(fat, "_cuda_ready", lambda: True)
+    assert fat.local_device() == "cuda"
+    fat._mark_gpu_failed()
+    assert fat.local_device() == "cpu"
+    # A device set in the shell for this run is still honored.
+    monkeypatch.setenv("POD_TLDR_LOCAL_DEVICE", "cuda")
+    assert fat.local_device() == "cuda"
+    monkeypatch.delenv("POD_TLDR_LOCAL_DEVICE")
+    set_up(chosen_device="cpu")
+    os.remove(fat.gpu_failed_marker())
+    assert fat.local_device() == "cpu"
+
+
 def test_a_setup_from_before_0_8_keeps_working(net, capsys, monkeypatch):
     fake_engine(monkeypatch, SPOKEN)
     net(audio_routes()[1])
