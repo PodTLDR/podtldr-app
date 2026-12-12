@@ -36,7 +36,8 @@ allowed that one command and no other shell command.
    If the check's output has a line starting `stt: local`, podcasts are
    transcribed on this computer, which is slow: in step 3, claim with
    `podcast_lease_seconds: 3600`, and end the loop after the first podcast episode
-   (done or failed). If that line is `stt: local (model not downloaded)`,
+   that went to Whisper on this computer (done or failed). An episode with a
+   feed transcript, or one a connector transcribed, does not end the loop. If that line is `stt: local (model not downloaded)`,
    the speech model is not on this computer yet: add `--no-model-download`
    to every podcast command in step 3.4, so this run does not start a large
    download, and at the end tell the user to run `/library-setup` to
