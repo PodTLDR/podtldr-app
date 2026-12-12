@@ -48,35 +48,86 @@ Pass either to the same script.
   its link, and exit with code 2. Show the list and ask which one; then run
   the script again with that episode's link.
 - The script uses the feed's own transcript when it has one (SRT, WebVTT or
-  JSON). Otherwise it runs speech-to-text with the user's own key: Groq
-  Whisper for English and most languages, Alibaba fun-asr for Chinese (chosen
-  from the feed's language; `--lang zh` forces it, useful for an audio link
-  that has no feed). This takes a minute or more for a long episode; say so
-  before running it.
-- **Local speech-to-text** (no key): when `POD_TLDR_STT=local` is set in
-  `~/.config/pod-tldr/keys.env`, or the user asks for it (`--stt local`), the
-  script runs Whisper on this computer. It is much slower than the cloud
-  (about 10 minutes for a 1-hour episode on a laptop CPU), and the first run
-  downloads a speech model (about 0.5 GB); say so before running it. It needs
-  faster-whisper, which the user installs themselves. Run podcast commands with the Bash tool's longest
+  JSON). Otherwise it runs Whisper on this computer, if the user has set that
+  up (`--lang zh` names the language, useful for an audio link that has no
+  feed). It is slow (about 10 minutes for a 1-hour episode on a laptop CPU);
+  say so before running it. It needs faster-whisper, which the user installs
+  themselves. Run podcast commands with the Bash tool's longest
   timeout (600000 ms).
-- **Exit code 5** means local speech-to-text is not finished: one run stops
+- **A speech-to-text connector** the user added in Claude can do it instead,
+  in about a minute: see "Speech-to-text connectors" below. Look for one
+  before the first podcast command; if there is one, follow that part, and
+  come back here only if it does not work out.
+- **Exit code 5** means speech-to-text is not finished: one run stops
   after 8 minutes and keeps its progress. Run the same command again, as it
   is; it carries on where it stopped. Repeat up to 5 runs in all, then tell
   the user it is still going and that running `/summarize` again continues.
-- **Exit code 4** means no speech-to-text is set up. Show the script's
-  message: the user puts `GROQ_API_KEY=…` (or `DASHSCOPE_API_KEY=…`) in
-  `~/.config/pod-tldr/keys.env` and runs `chmod 600` on it, or exports the
-  variable; or, with no key, adds `POD_TLDR_STT=local` there. Never ask the
-  user to paste a key into the chat. If the message says faster-whisper is
-  not installed, show it and point to "Local speech-to-text" in the plugin's
-  README; do not install it for them. If it says the
-  speech model is not downloaded, say its size and run
+- **Exit code 4** means speech-to-text is not ready. If the message says
+  faster-whisper is not installed, show it and point to "Local speech-to-text"
+  in the plugin's README; do not install it for them. Once they have, and
+  give the full path of that environment's `python`, run the command below
+  with `--python <that path>` added. Otherwise ask: "This episode has no
+  transcript, so it needs speech-to-text on this computer. Set it up now? It
+  is free and private, and downloads a speech model once (about 0.5 GB, or
+  1.6 GB with an NVIDIA GPU)." Only if they say yes, run
   `python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" --prepare-local`
-  (600000 ms timeout; exit 5 means run it again), then the episode again.
+  (600000 ms timeout; exit 5 means run it again), then the episode again. If
+  they say no, stop there.
 - The header says `Show`, `Show URL` and `Feed URL` instead of the channel
   lines, and `Transcript source` instead of `Captions`. With
   `Timestamps: none` (an untimed feed transcript) leave every `time` empty.
+
+### Speech-to-text connectors
+
+A connector is a speech-to-text service the user connected in Claude with
+their own account: it reads the episode's public audio link and bills their
+credit with that service. The script never calls it; you do, and then hand
+its result back to the script.
+
+**Which one.** These are known (match by what the tools do; their names
+carry a prefix that differs per user and per app, such as `mcp__<id>__`):
+
+| `--via` | Start | Wait | Result to save |
+|---|---|---|---|
+| `assemblyai` | `submit_transcript` with `audio_url`, `speaker_labels: true` and `language_code` (the `Language` line in AssemblyAI's codes: `en`/`en-us` → `en_us`, `zh-cn`/`zh-tw` → `zh`), or `language_detection: true` when it is unknown | `get_transcript` with the id, until `completed` or `error`; never `include_words` | the completed `get_transcript` result |
+| `scriptivox` | `transcribe_url` with the link | `transcribe_status` | `export_transcript` as SRT or WebVTT |
+| `transcribe.so` | `transcribe` with the link as its external URL | `waitForTranscription` | the result with its segments (`getTranscriptionResult`); if it says there are more pages, every page, each saved file kept in order |
+
+For Scriptivox and transcribe.so, use each tool's own parameter names as its
+schema gives them; turn on speaker labels when the tool offers it. Any other
+connector that transcribes a public audio link and can give timed segments,
+SRT or WebVTT may be used too, with its service's name as `--via` (letters,
+digits, dots, dashes), but only when the user is in this chat.
+
+**Ask first.** Before the first episode in this conversation that needs one,
+ask: "This episode has no transcript. Transcribe it with <service> (about a
+minute, uses your <service> credit) or <with Whisper on this computer (about
+10 minutes, free) | not at all>?" Use their answer for the rest of the
+conversation. With several connectors, offer them all. Skip the question when
+the user already said which to use.
+
+**Steps.**
+1. Run the script with `--no-local`. With a usable feed transcript it
+   prints it as usual and you are done. Exit code 6 means the episode needs
+   speech-to-text: the output has `Audio URL` and `Language` lines.
+2. Start the job with that exact `Audio URL` and wait for it as the table
+   says, a few seconds between checks. Give up after 15 minutes.
+3. The result is usually too big for the chat, so Claude Code saves it to a
+   file and gives the path (it ends in `tool-results/<name>`). Do not read
+   that file yourself. Run the script again with it:
+   `python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" "<episode>" --import "<saved file>" --via <service>`.
+   For a result in pages, give `--import "<file>"` once per page, in page
+   order, in the same command; the script joins them. Never import only
+   some of the pages. It prints the header and transcript like any other run. If the result
+   came back inline instead (a short episode), write it with the Write tool
+   to `~/.cache/pod-tldr/imports/<service>-<transcript id>.json` (or `.srt`,
+   `.vtt`) and import that file.
+4. If the connector fails (no credit, the file is too long for the user's
+   plan, an error status, or an import the script cannot read), say so in one
+   line and fall back to the steps above: the same command without
+   `--no-local`.
+
+Never call a connector's delete, upload, billing or account tools.
 
 ### Long transcripts
 

@@ -7,16 +7,19 @@ Usage: fetch_transcript.py <url-or-id> [--lang en,es] [--max-chars N]
 
 Any other link (a podcast episode, <feed URL>#guid=<guid>, an episode's audio
 file, or a feed URL to list) is handed to fetch_audio_transcript.py next to
-this file, so one command serves every platform. --lang, --stt and
---no-model-download pass through, and --prepare-local (check local
-speech-to-text and download its model now) goes to that script too.
+this file, so one command serves every platform. --lang,
+--no-model-download, --no-local, --import and --via pass through, and
+--prepare-local --python <path> (check the user's Python that has faster-whisper,
+remember it, and download the speech model now) goes to that script too.
 
 --check only says whether this machine can fetch transcripts: it exits 3 in a
 Claude Code cloud session (CLAUDE_CODE_REMOTE is set), where YouTube blocks
 the requests, and 0 otherwise. It fetches nothing. It also prints
-`stt: <provider>` when POD_TLDR_STT chooses podcasts' speech-to-text, and
-`stt: local (faster-whisper not installed)` or `stt: local (model not downloaded)`
-when local speech-to-text is not ready yet.
+whether podcasts' speech-to-text is set up here: `stt: local`, `stt: local
+(model not downloaded)`, `stt: local (faster-whisper not installed)` or `stt: not
+set up`; and which speech-to-text
+connector a queue watcher run may use: `connector: <service> <tool prefix>`,
+`connector: none`, or `connector: ask` outside the watcher.
 
 Long transcripts are written to ~/.cache/pod-tldr/transcripts/, one fixed
 place, so a headless run can be allowed to read exactly that folder.
@@ -45,6 +48,9 @@ CERTIFICATES_HINT = (
     "\nhint: this Python cannot check HTTPS certificates. With Python from python.org "
     "on a Mac, run `Install Certificates.command` in its Applications folder once."
 )
+# Programs this script starts (yt-dlp, the user's speech-to-text Python) do not
+# need the user's keys.
+SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
 
 
 def video_id_or_none(s: str):
@@ -132,6 +138,11 @@ def fetch_page_facts(vid: str) -> dict:
     return facts
 
 
+def child_env() -> dict:
+    """This process's environment without variables whose names look like credentials."""
+    return {k: v for k, v in os.environ.items() if not SECRET_NAME.search(k)}
+
+
 def via_transcript_api(vid: str, langs: list[str]):
     if VENDOR_DIR not in sys.path:
         sys.path.insert(0, VENDOR_DIR)
@@ -169,7 +180,7 @@ def via_ytdlp(vid: str, langs: list[str]):
             "--no-warnings",
             f"https://www.youtube.com/watch?v={vid}",
         ]
-        subprocess.run(cmd, check=True, capture_output=True, text=True)
+        subprocess.run(cmd, check=True, capture_output=True, text=True, env=child_env())
         files = sorted(f for f in os.listdir(d) if f.endswith(".json3"))
         if not files:
             raise RuntimeError("no captions available for this video")
@@ -219,22 +230,26 @@ def check():
         )
         sys.exit(3)
     print(f"local: python {sys.version.split()[0]}")
-    # Which speech-to-text podcasts get by default, when one is chosen (POD_TLDR_STT).
-    # run-queue holds podcast claims longer when it is `local`.
+    # run-queue holds podcast claims longer when speech-to-text is set up.
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from fetch_audio_transcript import (
-        engine_installed,
-        local_model_ready,
-        stt_preference,
-    )
+    from fetch_audio_transcript import engine_installed, local_chosen, local_model_ready
 
-    pref = stt_preference()
-    if pref == "local" and not engine_installed():
+    if not local_chosen():
+        print("stt: not set up")
+    elif not engine_installed():
         print("stt: local (faster-whisper not installed)")
-    elif pref == "local" and not local_model_ready():
+    elif local_model_ready():
+        print("stt: local")
+    else:
         print("stt: local (model not downloaded)")
-    elif pref:
-        print(f"stt: {pref}")
+    # The queue watcher sets this for its runs: "<service> mcp__<server>__", or "none".
+    chosen = os.environ.get("POD_TLDR_STT_CONNECTOR", "").strip()
+    if not chosen:
+        print("connector: ask")
+    elif re.fullmatch(r"none|[a-z0-9.]{1,40} mcp__[A-Za-z0-9_-]{1,80}__", chosen):
+        print(f"connector: {chosen}")
+    else:
+        print("connector: none")
     sys.exit(0)
 
 
@@ -247,26 +262,28 @@ def transcript_dir():
 def main():
     if sys.argv[1:] == ["--check"]:
         check()
-    if sys.argv[1:] == ["--prepare-local"]:
+    if sys.argv[1:2] == ["--prepare-local"]:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import fetch_audio_transcript
 
-        fetch_audio_transcript.main(["--prepare-local"])
+        fetch_audio_transcript.main(sys.argv[1:])
         return
     ap = argparse.ArgumentParser()
     ap.add_argument("video")
     ap.add_argument("--lang", default=None, help="preferred languages, default en")
     ap.add_argument(
-        "--stt",
-        choices=("auto", "groq", "dashscope", "local"),
-        default="auto",
-        help="podcasts only: which speech-to-text service to use",
-    )
-    ap.add_argument(
         "--no-model-download",
         action="store_true",
         help="podcasts only: fail instead of downloading the local speech model",
     )
+    ap.add_argument("--no-local", action="store_true", help="podcasts only")
+    ap.add_argument(
+        "--import",
+        dest="import_file",
+        action="append",
+        help="podcasts only; once per page, in order",
+    )
+    ap.add_argument("--via", help="podcasts only, with --import")
     ap.add_argument(
         "--max-chars",
         type=int,
@@ -280,9 +297,15 @@ def main():
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import fetch_audio_transcript
 
-        args = [a.video, "--max-chars", str(a.max_chars), "--stt", a.stt]
+        args = [a.video, "--max-chars", str(a.max_chars)]
         if a.no_model_download:
             args.append("--no-model-download")
+        if a.no_local:
+            args.append("--no-local")
+        for f in a.import_file or []:
+            args += ["--import", f]
+        if a.via:
+            args += ["--via", a.via]
         if a.lang:
             args += ["--lang", a.lang.split(",")[0].strip()]
         fetch_audio_transcript.main(args)
