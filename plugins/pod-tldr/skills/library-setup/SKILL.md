@@ -146,8 +146,8 @@ watcher." Then go to step 5, without creating a device token.
 Otherwise run `WATCH status --json`. If `installed` is true, tell the user
 the watcher is already on (its `timer` and `last_result`), and ask whether to
 keep it, reinstall it or remove it. Keep: run
-`WATCH install --interval <its interval_seconds>`, which keeps its token and
-refreshes the watcher's own copy and timer (one installed by an older plugin
+`WATCH install --interval <its interval_seconds> --claude "<its claude>"`
+(both from that status), which keeps its token and state and refreshes the watcher's own copy and timer (one installed by an older plugin
 runs an older copy, which ignores what 5a and 5b set up), then go to step 5.
 Reinstall: go on with 4b (it replaces the token). Remove: do 4d.
 
@@ -234,7 +234,7 @@ the plugin cannot ship one.
   otherwise, whatever names this session shows. Allow both:
 
   ```
-  0 * * * * cd <folder> && POD_TLDR_STT_CONNECTOR=none claude -p "/pod-tldr:run-queue" --allowedTools "Read(~/.claude/plugins/**),Read(~/.cache/pod-tldr/transcripts/**),Write(~/.cache/pod-tldr/imports/**),Bash(python3 ${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py:*),mcp__claude_ai_Pod_TLDR__get_settings,mcp__claude_ai_Pod_TLDR__claim_next,mcp__claude_ai_Pod_TLDR__save_summary,mcp__claude_ai_Pod_TLDR__fail_job,mcp__plugin_pod-tldr_Pod_TLDR__get_settings,mcp__plugin_pod-tldr_Pod_TLDR__claim_next,mcp__plugin_pod-tldr_Pod_TLDR__save_summary,mcp__plugin_pod-tldr_Pod_TLDR__fail_job"
+  0 * * * * cd <folder> && POD_TLDR_STT_CONNECTOR=none claude -p "/pod-tldr:run-queue" --allowedTools "Read(~/.claude/plugins/**),Read(~/.cache/pod-tldr/transcripts/**),Edit(~/.cache/pod-tldr/imports/**),Bash(python3 ${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py:*),mcp__claude_ai_Pod_TLDR__get_settings,mcp__claude_ai_Pod_TLDR__claim_next,mcp__claude_ai_Pod_TLDR__save_summary,mcp__claude_ai_Pod_TLDR__fail_job,mcp__plugin_pod-tldr_Pod_TLDR__get_settings,mcp__plugin_pod-tldr_Pod_TLDR__claim_next,mcp__plugin_pod-tldr_Pod_TLDR__save_summary,mcp__plugin_pod-tldr_Pod_TLDR__fail_job"
   ```
 
   `POD_TLDR_STT_CONNECTOR=none` keeps these runs off any speech-to-text

@@ -34,12 +34,14 @@ allowed that one command and no other shell command.
    > runs by itself.
 
    If the check's output has a line starting `stt: local`, or its
-   `connector:` line names a service (see below), podcast speech-to-text can
-   take longer than the usual 15-minute claim: in step 3, claim with
-   `podcast_lease_seconds: 3600`. With `stt: local` podcasts are also
-   transcribed on this computer, which is slow: end the loop after the first podcast episode
-   that went to Whisper on this computer (done or failed). An episode with a
-   feed transcript, or one a connector transcribed, does not end the loop. If that line is `stt: local (model not downloaded)`,
+   `connector:` line names a service, or it says `connector: ask` and a
+   speech-to-text connector is in this session (see below), podcast
+   speech-to-text can take longer than the usual 15-minute claim: in step 3,
+   claim with `podcast_lease_seconds: 3600`. Speech-to-text also limits how
+   much one run does, so it ends inside its time: end the loop after the
+   first podcast episode that went to Whisper on this computer, or after the
+   second one sent to a connector (done or failed either way). An episode with
+   a feed transcript does not count. If that line is `stt: local (model not downloaded)`,
    the speech model is not on this computer yet: add `--no-model-download`
    to every podcast command in step 3.4, so this run does not start a large
    download, and at the end tell the user to run `/library-setup` to
@@ -67,8 +69,8 @@ allowed that one command and no other shell command.
 2. Call `get_settings` once. Write every summary in its `summary_language`.
 3. Repeat up to 5 times:
    1. Call `claim_next`, with no arguments (or `podcast_lease_seconds: 3600`
-      when the check said `stt: local` or named a connector: podcast episodes
-      are then held for an hour, other items for the usual 15 minutes).
+      when step 0 says so: podcast episodes are then held for an hour, other
+      items for the usual 15 minutes).
    2. If `entry` is null, the queue is empty: stop the loop.
    3. If `entry.item.platform` is not `youtube` or `podcast`, call
       `fail_job` with `item: entry.item.item_id` and `error: "Only YouTube

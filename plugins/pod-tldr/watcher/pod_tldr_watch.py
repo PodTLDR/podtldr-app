@@ -88,7 +88,8 @@ BASE_RULES = (
     "Read(~/.claude/plugins/**)",
     "Read(~/.cache/pod-tldr/transcripts/**)",
     # A short connector result comes back inline; the run saves it here for --import.
-    "Write(~/.cache/pod-tldr/imports/**)",
+    # Edit(...) rules govern the Write tool too; a Write(path) rule matches nothing.
+    "Edit(~/.cache/pod-tldr/imports/**)",
 )
 MCP_RULES = tuple(
     ["mcp__claude_ai_Pod_TLDR__" + t for t in QUEUE_TOOLS]
@@ -721,6 +722,7 @@ def install(args: argparse.Namespace) -> int:
         )
         return NO_CLAUDE
 
+    same_token = token == read_token()
     _write_private(token_path(), token + "\n")
     cfg = load_config() if config_path().exists() else {}
     cfg.update(
@@ -743,8 +745,9 @@ def install(args: argparse.Namespace) -> int:
     if here != installed_script().resolve():
         shutil.copyfile(str(here), str(installed_script()))
     os.chmod(installed_script(), 0o755)
-    # A new token starts with a clean slate.
-    _write_json(state_path(), {"installed_at": cfg["installed_at"]})
+    # A new token starts with a clean slate; the same one (an update) keeps its state.
+    state = _read_json(state_path()) if same_token else {}
+    _write_json(state_path(), dict(state, installed_at=cfg["installed_at"]))
 
     if plat == "linux" and _has_systemd_user():
         d = systemd_dir()

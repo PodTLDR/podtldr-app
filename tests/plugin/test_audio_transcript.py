@@ -1643,3 +1643,52 @@ def test_fetch_transcript_passes_every_import_on(monkeypatch):
         "--via",
         "transcribe.so",
     ]
+
+
+def test_untimed_pages_are_left_out_of_a_timed_result(net, capsys, tmp_path):
+    timed = {"segments": [{"start_seconds": s, "text": f"At {s}."} for s in (0, 60)]}
+    p1 = saved_result(tmp_path, timed, name="r-1.txt")
+    p2 = saved_result(
+        tmp_path, {"status": "completed", "text": "No times."}, name="r-2.txt"
+    )
+    net({})
+    code, out, err = run(
+        [
+            "https://cdn.example.com/ep1.mp3",
+            "--import",
+            str(p1),
+            "--import",
+            str(p2),
+            "--via",
+            "transcribe.so",
+        ],
+        capsys,
+    )
+    assert code in (0, None), err
+    assert "No times." not in out and "At 60." in out
+
+
+@pytest.mark.parametrize("feed_lang, header", [("English", "en"), ("en us", None)])
+def test_a_feeds_language_is_given_as_a_tag(net, capsys, feed_lang, header):
+    srt = "".join(
+        f"{i}\n00:00:{i:02d},000 --> 00:00:{i:02d},900\nLine {i}\n\n"
+        for i in range(0, 30, 5)
+    )
+    net(
+        {
+            FEED_URL: (
+                200,
+                feed_xml(
+                    language=feed_lang,
+                    transcript=("https://example.com/t.srt", "application/srt"),
+                ),
+            ),
+            "https://example.com/t.srt": (200, srt.encode()),
+        }
+    )
+    code, out, _ = run([FEED_URL + "#guid=ep-1"], capsys)
+    assert code in (0, None)
+    if header:
+        assert f"Transcript language: {header}\n" in out
+    else:
+        assert "Transcript language: en us" not in out

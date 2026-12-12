@@ -798,7 +798,10 @@ def load_imports(paths, via):
         more, plang = load_import(path, via)
         segs += more
         lang = lang or plang
-    if len(paths) > 1 and all(t is not None for t, _ in segs):
+    if any(t is not None for t, _ in segs):
+        # A page with no times cannot be placed among timed ones: leave it out.
+        segs = [s for s in segs if s[0] is not None]
+    if len(paths) > 1 and segs and segs[0][0] is not None:
         # Pages may repeat a segment at their edges; keep each start and text once.
         seen, out = set(), []
         for seg in sorted(segs, key=lambda x: x[0]):
@@ -1628,7 +1631,7 @@ def run(a):
         timed = kind in TIMED_TYPES
         meta.update(
             source="publisher",
-            language=tlang or language,
+            language=language_tag(tlang) or language_tag(language),
             source_detail=f"the feed's {kind.upper()} transcript"
             + ("" if timed else " (no timestamps)"),
         )
@@ -1662,13 +1665,15 @@ def run(a):
             meta.update(
                 source="publisher",
                 source_detail=f"the feed's {kind} transcript (no timestamps)",
-                language=tlang or language,
+                language=language_tag(tlang) or language_tag(language),
             )
         else:
             if not segs:
                 raise Failed("speech-to-text found no speech in the audio")
             meta.update(
-                source="speech_to_text", source_detail=detail, language=language or lang
+                source="speech_to_text",
+                source_detail=detail,
+                language=language_tag(language) or language_tag(lang),
             )
     render(meta, segs, a.max_chars, target)
 

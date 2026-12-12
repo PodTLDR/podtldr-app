@@ -370,8 +370,10 @@ def test_the_unattended_run_may_run_only_the_transcript_script(env, server):
         "Read(~/.claude/plugins/**)",
         "Read(~/.cache/pod-tldr/transcripts/**)",
     }
-    writes = {r for r in rules if r.startswith("Write(")}
-    assert writes == {"Write(~/.cache/pod-tldr/imports/**)"}
+    # Claude Code checks the Write tool against Edit(path) rules; Write(path) matches nothing.
+    assert not [r for r in rules if r.startswith("Write(")]
+    writes = {r for r in rules if r.startswith("Edit(")}
+    assert writes == {"Edit(~/.cache/pod-tldr/imports/**)"}
     mcp = {r for r in rules if r.startswith("mcp__")}
     assert len(mcp) == 8
     assert len(rules) == len(shell) + len(reads) + len(writes) + len(mcp)
@@ -677,3 +679,21 @@ def test_choosing_a_connector_updates_an_older_installed_copy(env, server):
 def test_mcp_list_ends_inside_the_bash_tools_two_minutes():
     w = load_watcher()
     assert w.MCP_LIST_TIMEOUT < 120
+
+
+def test_reinstalling_with_the_same_token_keeps_the_state(env, server):
+    assert install(env, server).returncode == 0
+    path = env["home"] / ".local/state/pod-tldr/state.json"
+    st = json.loads(path.read_text())
+    st.update(last_result="claude_failed", failures=3)
+    path.write_text(json.dumps(st))
+    assert run(env, "install", "--claude", str(env["claude"])).returncode == 0
+    kept = state(env)
+    assert kept["last_result"] == "claude_failed" and kept["failures"] == 3
+    # A new token starts again.
+    other = "ptd_" + "U" * 43
+    r = run(
+        env, "install", "--token-stdin", "--claude", str(env["claude"]), stdin=other
+    )
+    assert r.returncode == 0
+    assert "last_result" not in state(env)
