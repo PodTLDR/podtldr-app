@@ -117,18 +117,76 @@ STT_CONNECTORS = {
 }
 SERVER_RE = re.compile(r"^claude_ai_[A-Za-z0-9_-]{1,64}$")
 RUN_PROMPT = "/pod-tldr:run-queue"
-# Every CLAUDE* variable is dropped from the child's environment: ones set by a
-# Claude session that ran `tick` by hand (CLAUDECODE, CLAUDE_CODE_*,
-# CLAUDE_AGENT_SDK_*, ...) can change what the child sees, even rename its MCP
-# tools so the allow rules stop matching. Only these, which choose where the
-# config lives and how to sign in, are kept.
-KEEP_CLAUDE_ENV = {
+# The headless `claude` gets only the variables named here: where things are,
+# language, proxy and certificates, how Claude Code signs in (claude.ai, the
+# Anthropic API, Bedrock or Vertex) and this plugin's own settings. Any other
+# CLAUDE* variable is left out: ones set by a Claude session that ran `tick` by
+# hand (CLAUDECODE, CLAUDE_CODE_*, CLAUDE_AGENT_SDK_*, ...) can change what the
+# child sees, even rename its MCP tools so the allow rules stop matching.
+KEEP_CLAUDE_ENV = (
     "CLAUDE_CONFIG_DIR",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "CLAUDE_CODE_USE_BEDROCK",
     "CLAUDE_CODE_USE_VERTEX",
     "CLAUDE_CODE_USE_FOUNDRY",
-}
+)
+CHILD_ENV_NAMES = KEEP_CLAUDE_ENV + (
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TERM",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_MESSAGES",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "all_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    "SYSTEMROOT",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_BEDROCK_BASE_URL",
+    "ANTHROPIC_VERTEX_BASE_URL",
+    "ANTHROPIC_VERTEX_PROJECT_ID",
+    "AWS_PROFILE",
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "AWS_CONFIG_FILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "CLOUD_ML_REGION",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "POD_TLDR_ALLOW_PRIVATE",
+    "POD_TLDR_MAX_AUDIO_MB",
+    "POD_TLDR_LOCAL_STT_TIMEOUT",
+    "POD_TLDR_LOCAL_MODEL",
+    "POD_TLDR_LOCAL_DEVICE",
+)
 
 # Exit codes the setup skill reads.
 OK, FAILED, TOKEN_REFUSED, NO_CLAUDE, NO_TIMER, UNSUPPORTED, BAD_TOKEN = (
@@ -432,11 +490,7 @@ def connected_stt(claude: str) -> list:
 
 
 def child_env(claude: str) -> dict:
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if not k.startswith("CLAUDE") or k in KEEP_CLAUDE_ENV
-    }
+    env = {name: os.environ[name] for name in CHILD_ENV_NAMES if name in os.environ}
     extra = [os.path.dirname(claude), os.path.dirname(sys.executable)]
     env["PATH"] = os.pathsep.join(
         extra + [os.environ.get("PATH") or "/usr/local/bin:/usr/bin:/bin"]

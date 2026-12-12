@@ -314,27 +314,50 @@ def test_speech_to_text_not_set_up_is_a_clear_failure(net, capsys, monkeypatch):
     assert [c["url"] for c in fake.calls] == [FEED_URL]
 
 
+SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
+
+
 def test_the_scripts_read_no_api_key():
     """The plugin directory refuses a plugin that reads a credential from the user's
-    environment or files. Every variable is read by a literal name, and none is a key."""
+    environment or files, or hands a started program the whole environment. Every
+    variable is read by a literal name, or by a name from a child_env allowlist."""
     plugin = SCRIPTS.parents[2]
     for path in plugin.rglob("*.py"):
         text = path.read_text()
         reads = re.findall(r"environ(?:\.get\(|\[)\s*([^,)\]]+)", text)
         for name in reads:
+            if (
+                name == "name"
+            ):  # child_env: os.environ[name] for name in CHILD_ENV_NAMES
+                continue
             assert re.fullmatch(r'"[A-Z_]+"', name), (path.name, name)
-            assert not ft.SECRET_NAME.search(name), (path.name, name)
+            assert not SECRET_NAME.search(name), (path.name, name)
         assert "keys.env" not in text and "getenv" not in text, path.name
+        assert not re.search(r"environ\.(items|copy)\(|dict\(os\.environ", text), (
+            path.name
+        )
+    assert not [n for n in ft.CHILD_ENV_NAMES if SECRET_NAME.search(n)]
 
 
-def test_started_programs_do_not_get_the_users_keys(monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "x")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "x")
-    monkeypatch.setenv("GITHUB_TOKEN", "x")
+def test_started_programs_get_only_the_allowlisted_variables(monkeypatch):
+    for name in (
+        "GROQ_API_KEY",
+        "AWS_SECRET_ACCESS_KEY",
+        "GITHUB_TOKEN",
+        "GH_PAT",
+        "DATABASE_URL",
+        "HF_TOKEN",
+        "ANTHROPIC_API_KEY",
+    ):
+        monkeypatch.setenv(name, "x")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    monkeypatch.setenv("POD_TLDR_LOCAL_MODEL", "small")
     env = ft.child_env()
-    assert not {"GROQ_API_KEY", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN"} & set(env)
-    assert env["HTTPS_PROXY"] and env["PATH"]
+    assert set(env) <= set(ft.CHILD_ENV_NAMES)
+    assert env["HTTPS_PROXY"] == "http://proxy.example:3128"
+    assert env["LC_ALL"] == "C.UTF-8" and env["POD_TLDR_LOCAL_MODEL"] == "small"
+    assert env["PATH"]
 
 
 def test_a_redirect_into_the_users_network_is_refused(monkeypatch):

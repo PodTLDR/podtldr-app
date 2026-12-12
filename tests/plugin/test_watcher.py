@@ -91,7 +91,7 @@ def env(tmp_path):
         f'env | grep -E "^POD_TLDR_STT" > "{tmp_path}/stt.env"\n'
         f'env | grep -E "^CLAUDE" | sort > "{tmp_path}/claude.env"\n'
         'echo "fake run output"\n'
-        'exit "${FAKE_CLAUDE_EXIT:-0}"\n'
+        f'[ -f "{tmp_path}/claude-fail" ] && exit 1\nexit 0\n'
     )
     claude.chmod(0o755)
     # The plugin, installed for the user the way Claude Code lays it out.
@@ -444,7 +444,11 @@ def test_check_asks_once_and_never_runs(env, server):
 def test_failed_runs_back_off_and_skip_the_server_meanwhile(env, server):
     assert install(env, server).returncode == 0
     server.replies = [2]
-    r = run(env, "tick", extra={"FAKE_CLAUDE_EXIT": "1"})
+    # A file, not a variable: the watcher passes the headless claude only the
+    # variables it names.
+    fail = env["tmp"] / "claude-fail"
+    fail.touch()
+    r = run(env, "tick")
     assert r.returncode == 1
     s = state(env)
     assert s["last_result"] == "run_failed" and s["backoff_minutes"] == 2
@@ -452,6 +456,7 @@ def test_failed_runs_back_off_and_skip_the_server_meanwhile(env, server):
     seen = len(server.requests)
 
     (env["tmp"] / "claude.args").unlink()
+    fail.unlink()
     assert run(env, "tick").returncode == 0
     assert len(server.requests) == seen, "no request while backing off"
     assert not (env["tmp"] / "claude.args").exists()
@@ -459,7 +464,8 @@ def test_failed_runs_back_off_and_skip_the_server_meanwhile(env, server):
     # Next failure doubles the wait.
     s["backoff_until"] = 0
     (env["home"] / ".local/state/pod-tldr/state.json").write_text(json.dumps(s))
-    run(env, "tick", extra={"FAKE_CLAUDE_EXIT": "1"})
+    fail.touch()
+    run(env, "tick")
     assert state(env)["backoff_minutes"] == 4
 
 
@@ -538,6 +544,38 @@ def load_watcher():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def test_the_headless_claude_gets_only_the_allowlisted_variables(monkeypatch):
+    w = load_watcher()
+    for name in (
+        "GH_PAT",
+        "DATABASE_URL",
+        "GITHUB_TOKEN",
+        "CLAUDECODE",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_AGENT_SDK_VERSION",
+    ):
+        monkeypatch.setenv(name, "x")
+    kept = {
+        "CLAUDE_CONFIG_DIR": "/c",
+        "CLAUDE_CODE_OAUTH_TOKEN": "o",
+        "ANTHROPIC_API_KEY": "a",
+        "AWS_PROFILE": "p",
+        "AWS_REGION": "r",
+        "CLOUD_ML_REGION": "us-east5",
+        "GOOGLE_APPLICATION_CREDENTIALS": "/g.json",
+        "ANTHROPIC_VERTEX_PROJECT_ID": "proj",
+        "XDG_CONFIG_HOME": "/x",
+        "NODE_EXTRA_CA_CERTS": "/ca.pem",
+        "HTTPS_PROXY": "http://proxy.example:3128",
+    }
+    for name, value in kept.items():
+        monkeypatch.setenv(name, value)
+    env = w.child_env("/opt/claude/bin/claude")
+    assert set(env) <= set(w.CHILD_ENV_NAMES)
+    assert {k: env[k] for k in kept} == kept
+    assert env["PATH"].split(os.pathsep)[0] == "/opt/claude/bin"
 
 
 @pytest.mark.parametrize("set_up, limit", [(False, 30), (True, 55)])

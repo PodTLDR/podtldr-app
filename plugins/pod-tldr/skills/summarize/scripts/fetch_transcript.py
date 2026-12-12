@@ -48,9 +48,51 @@ CERTIFICATES_HINT = (
     "\nhint: this Python cannot check HTTPS certificates. With Python from python.org "
     "on a Mac, run `Install Certificates.command` in its Applications folder once."
 )
-# Programs this script starts (yt-dlp, the user's speech-to-text Python) do not
-# need the user's keys.
-SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
+# The only variables passed to programs this script starts (yt-dlp, the user's
+# speech-to-text Python): where things are, language, proxy and certificates, the
+# speech model cache and this plugin's own settings. Nothing else, so no key.
+CHILD_ENV_NAMES = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_MESSAGES",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "all_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "SYSTEMROOT",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "XDG_CACHE_HOME",
+    "HF_HOME",
+    "HF_HUB_CACHE",
+    "HF_HUB_OFFLINE",
+    "HF_ENDPOINT",
+    "CUDA_VISIBLE_DEVICES",
+    "LD_LIBRARY_PATH",
+    "OMP_NUM_THREADS",
+    "CLAUDE_CONFIG_DIR",
+    "POD_TLDR_ALLOW_PRIVATE",
+    "POD_TLDR_MAX_AUDIO_MB",
+    "POD_TLDR_LOCAL_STT_TIMEOUT",
+    "POD_TLDR_LOCAL_MODEL",
+    "POD_TLDR_LOCAL_DEVICE",
+)
 
 
 def video_id_or_none(s: str):
@@ -139,8 +181,8 @@ def fetch_page_facts(vid: str) -> dict:
 
 
 def child_env() -> dict:
-    """This process's environment without variables whose names look like credentials."""
-    return {k: v for k, v in os.environ.items() if not SECRET_NAME.search(k)}
+    """The variables in CHILD_ENV_NAMES that are set, and no others."""
+    return {name: os.environ[name] for name in CHILD_ENV_NAMES if name in os.environ}
 
 
 def via_transcript_api(vid: str, langs: list[str]):
