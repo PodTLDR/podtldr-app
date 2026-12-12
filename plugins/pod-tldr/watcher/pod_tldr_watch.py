@@ -117,18 +117,68 @@ STT_CONNECTORS = {
 }
 SERVER_RE = re.compile(r"^claude_ai_[A-Za-z0-9_-]{1,64}$")
 RUN_PROMPT = "/pod-tldr:run-queue"
-# Every CLAUDE* variable is dropped from the child's environment: ones set by a
-# Claude session that ran `tick` by hand (CLAUDECODE, CLAUDE_CODE_*,
-# CLAUDE_AGENT_SDK_*, ...) can change what the child sees, even rename its MCP
-# tools so the allow rules stop matching. Only these, which choose where the
-# config lives and how to sign in, are kept.
-KEEP_CLAUDE_ENV = {
+# The headless `claude` gets only the variables named here, the same ones the
+# transcript script passes to its own programs (it runs under this `claude`):
+# where things are, language, proxy and certificates, the speech model cache and
+# this plugin's settings. No key and no sign-in: Claude Code finds its own in
+# CLAUDE_CONFIG_DIR (claude.ai login, settings.json `env`, apiKeyHelper) and in
+# ~/.aws or gcloud, as it does on the timer, whose unit sets only PATH. Every
+# other CLAUDE* variable is left out: ones set by a Claude session that ran
+# `tick` by hand (CLAUDECODE, CLAUDE_CODE_*, ...) can change what the child sees,
+# even rename its MCP tools so the allow rules stop matching.
+CHILD_ENV_NAMES = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TERM",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_MESSAGES",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "all_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "SYSTEMROOT",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "HF_HOME",
+    "HF_HUB_CACHE",
+    "HF_HUB_OFFLINE",
+    "HF_ENDPOINT",
+    "CUDA_VISIBLE_DEVICES",
+    "LD_LIBRARY_PATH",
+    "OMP_NUM_THREADS",
     "CLAUDE_CONFIG_DIR",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-    "CLAUDE_CODE_USE_FOUNDRY",
-}
+    "POD_TLDR_ALLOW_PRIVATE",
+    "POD_TLDR_MAX_AUDIO_MB",
+    "POD_TLDR_LOCAL_STT_TIMEOUT",
+    "POD_TLDR_LOCAL_MODEL",
+    "POD_TLDR_LOCAL_DEVICE",
+    "NODE_EXTRA_CA_CERTS",
+    "NODE_USE_SYSTEM_CA",
+)
 
 # Exit codes the setup skill reads.
 OK, FAILED, TOKEN_REFUSED, NO_CLAUDE, NO_TIMER, UNSUPPORTED, BAD_TOKEN = (
@@ -432,11 +482,7 @@ def connected_stt(claude: str) -> list:
 
 
 def child_env(claude: str) -> dict:
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if not k.startswith("CLAUDE") or k in KEEP_CLAUDE_ENV
-    }
+    env = {name: os.environ[name] for name in CHILD_ENV_NAMES if name in os.environ}
     extra = [os.path.dirname(claude), os.path.dirname(sys.executable)]
     env["PATH"] = os.pathsep.join(
         extra + [os.environ.get("PATH") or "/usr/local/bin:/usr/bin:/bin"]

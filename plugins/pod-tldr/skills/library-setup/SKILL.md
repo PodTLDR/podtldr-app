@@ -228,7 +228,11 @@ nobody watching, so it may run only the plugin's transcript script, read only
 the plugin's files and `~/.cache/pod-tldr/transcripts/`, and call the four
 queue tools. Headless runs use the Claude Code sign-in
 on this computer (renew it with `claude auth login`) and the Pod TLDR
-sign-in described in 4c. Its log is `~/.local/state/pod-tldr/watch.log`.
+sign-in described in 4c. The run gets no key or sign-in variable from the
+shell: if the user signs Claude Code in through variables (`ANTHROPIC_API_KEY`,
+Bedrock, Vertex, Foundry), tell them to put those in the `env` block of
+`~/.claude/settings.json`, where headless runs find them. Its log is
+`~/.local/state/pod-tldr/watch.log`.
 
 ### 4c. A fixed schedule instead
 

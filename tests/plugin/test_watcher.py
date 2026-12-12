@@ -22,6 +22,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 WATCHER = ROOT / "plugins" / "pod-tldr" / "watcher" / "pod_tldr_watch.py"
 SETUP = ROOT / "plugins" / "pod-tldr" / "skills" / "library-setup" / "SKILL.md"
+TRANSCRIPT = (
+    ROOT
+    / "plugins"
+    / "pod-tldr"
+    / "skills"
+    / "summarize"
+    / "scripts"
+    / "fetch_transcript.py"
+)
 TOKEN = "ptd_" + "T" * 43  # low entropy on purpose: a fixture, not a secret
 assert len(TOKEN) == 47
 
@@ -91,7 +100,7 @@ def env(tmp_path):
         f'env | grep -E "^POD_TLDR_STT" > "{tmp_path}/stt.env"\n'
         f'env | grep -E "^CLAUDE" | sort > "{tmp_path}/claude.env"\n'
         'echo "fake run output"\n'
-        'exit "${FAKE_CLAUDE_EXIT:-0}"\n'
+        f'[ -f "{tmp_path}/claude-fail" ] && exit 1\nexit 0\n'
     )
     claude.chmod(0o755)
     # The plugin, installed for the user the way Claude Code lays it out.
@@ -404,7 +413,7 @@ def test_the_run_does_not_inherit_the_calling_claude_session(env, server):
         "CLAUDECODE": "1",
         "CLAUDE_CODE_ENTRYPOINT": "cli",
         "CLAUDE_CODE_SSE_PORT": "1234",
-        "CLAUDE_CODE_OAUTH_TOKEN": "kept-for-sign-in",
+        "CLAUDE_CODE_OAUTH_TOKEN": "a-sign-in-token",
         "CLAUDE_AGENT_SDK_MCP_NO_PREFIX": "1",
         "CLAUDE_SOMETHING_NEW": "x",
         "CLAUDE_CONFIG_DIR": str(env["home"] / ".claude"),
@@ -415,7 +424,8 @@ def test_the_run_does_not_inherit_the_calling_claude_session(env, server):
         "CLAUDECODE" not in seen and "ENTRYPOINT" not in seen and "SSE_PORT" not in seen
     )
     assert "AGENT_SDK" not in seen and "SOMETHING_NEW" not in seen
-    assert "CLAUDE_CODE_OAUTH_TOKEN=kept-for-sign-in" in seen
+    # Claude Code finds its own sign-in in CLAUDE_CONFIG_DIR, as on the timer.
+    assert "OAUTH_TOKEN" not in seen
     assert f"CLAUDE_CONFIG_DIR={env['home'] / '.claude'}" in seen
 
 
@@ -444,7 +454,11 @@ def test_check_asks_once_and_never_runs(env, server):
 def test_failed_runs_back_off_and_skip_the_server_meanwhile(env, server):
     assert install(env, server).returncode == 0
     server.replies = [2]
-    r = run(env, "tick", extra={"FAKE_CLAUDE_EXIT": "1"})
+    # A file, not a variable: the watcher passes the headless claude only the
+    # variables it names.
+    fail = env["tmp"] / "claude-fail"
+    fail.touch()
+    r = run(env, "tick")
     assert r.returncode == 1
     s = state(env)
     assert s["last_result"] == "run_failed" and s["backoff_minutes"] == 2
@@ -452,6 +466,7 @@ def test_failed_runs_back_off_and_skip_the_server_meanwhile(env, server):
     seen = len(server.requests)
 
     (env["tmp"] / "claude.args").unlink()
+    fail.unlink()
     assert run(env, "tick").returncode == 0
     assert len(server.requests) == seen, "no request while backing off"
     assert not (env["tmp"] / "claude.args").exists()
@@ -459,7 +474,8 @@ def test_failed_runs_back_off_and_skip_the_server_meanwhile(env, server):
     # Next failure doubles the wait.
     s["backoff_until"] = 0
     (env["home"] / ".local/state/pod-tldr/state.json").write_text(json.dumps(s))
-    run(env, "tick", extra={"FAKE_CLAUDE_EXIT": "1"})
+    fail.touch()
+    run(env, "tick")
     assert state(env)["backoff_minutes"] == 4
 
 
@@ -538,6 +554,50 @@ def load_watcher():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def test_the_headless_claude_gets_only_the_allowlisted_variables(monkeypatch):
+    w = load_watcher()
+    for name in (
+        "GH_PAT",
+        "DATABASE_URL",
+        "GITHUB_TOKEN",
+        "ANTHROPIC_API_KEY",
+        "AWS_SECRET_ACCESS_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDECODE",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_AGENT_SDK_VERSION",
+    ):
+        monkeypatch.setenv(name, "x")
+    kept = {
+        "CLAUDE_CONFIG_DIR": "/c",
+        "XDG_CONFIG_HOME": "/x",
+        "HF_HOME": "/data/hf",
+        "LD_LIBRARY_PATH": "/opt/cuda/lib",
+        "NODE_EXTRA_CA_CERTS": "/ca.pem",
+        "HTTPS_PROXY": "http://proxy.example:3128",
+        "POD_TLDR_LOCAL_MODEL": "small",
+    }
+    for name, value in kept.items():
+        monkeypatch.setenv(name, value)
+    env = w.child_env("/opt/claude/bin/claude")
+    assert set(env) <= set(w.CHILD_ENV_NAMES)
+    assert {k: env[k] for k in kept} == kept
+    assert env["PATH"].split(os.pathsep)[0] == "/opt/claude/bin"
+
+
+def test_the_headless_claude_passes_on_what_the_transcript_script_needs():
+    """The transcript script runs under the headless claude, so every variable it
+    passes to yt-dlp and speech-to-text has to reach it."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "fetch_transcript_under_test", TRANSCRIPT
+    )
+    ft = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ft)
+    assert set(ft.CHILD_ENV_NAMES) <= set(load_watcher().CHILD_ENV_NAMES)
 
 
 @pytest.mark.parametrize("set_up, limit", [(False, 30), (True, 55)])
