@@ -1,7 +1,7 @@
 /* The podtldr.app homepage. Styled from the Pod TLDR design system (design/README.md);
    the token values below are copies of design/tokens.css and are checked against it by
    tests/plugin/test_design_tokens.py. The sample summary card copies the library page's
-   summary view (plugins/pod-tldr/page/index.html). Geist is served from fonts/ (Latin
+   summary view (summary-page/index.html). Geist is served from fonts/ (Latin
    only; other scripts fall back to the system font), so the page loads nothing from
    other hosts. */
 @font-face { font-family: Geist; src: url("/fonts/geist-5.3.0-latin-wght.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
