@@ -847,7 +847,11 @@ def local_python_problem(python):
     """None if that Python can run this script with faster-whisper, else why not."""
     try:
         done = subprocess.run(
-            [python, "-c", ENGINE_PROBE], capture_output=True, text=True, timeout=120
+            [python, "-c", ENGINE_PROBE],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=child_env(),
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"{python} could not be run: {e}"
