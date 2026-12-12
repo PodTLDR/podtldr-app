@@ -33,9 +33,11 @@ allowed that one command and no other shell command.
    > `/run-queue`, or turn on the queue watcher with `/library-setup` so it
    > runs by itself.
 
-   If the check's output has a line starting `stt: local`, podcasts are
-   transcribed on this computer, which is slow: in step 3, claim with
-   `podcast_lease_seconds: 3600`, and end the loop after the first podcast episode
+   If the check's output has a line starting `stt: local`, or its
+   `connector:` line names a service (see below), podcast speech-to-text can
+   take longer than the usual 15-minute claim: in step 3, claim with
+   `podcast_lease_seconds: 3600`. With `stt: local` podcasts are also
+   transcribed on this computer, which is slow: end the loop after the first podcast episode
    that went to Whisper on this computer (done or failed). An episode with a
    feed transcript, or one a connector transcribed, does not end the loop. If that line is `stt: local (model not downloaded)`,
    the speech model is not on this computer yet: add `--no-model-download`
@@ -65,8 +67,8 @@ allowed that one command and no other shell command.
 2. Call `get_settings` once. Write every summary in its `summary_language`.
 3. Repeat up to 5 times:
    1. Call `claim_next`, with no arguments (or `podcast_lease_seconds: 3600`
-      when the check said `stt: local`: podcast episodes are then held for an
-      hour, other items for the usual 15 minutes).
+      when the check said `stt: local` or named a connector: podcast episodes
+      are then held for an hour, other items for the usual 15 minutes).
    2. If `entry` is null, the queue is empty: stop the loop.
    3. If `entry.item.platform` is not `youtube` or `podcast`, call
       `fail_job` with `item: entry.item.item_id` and `error: "Only YouTube

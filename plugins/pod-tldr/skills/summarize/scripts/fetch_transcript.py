@@ -315,7 +315,12 @@ def main():
         help="podcasts only: fail instead of downloading the local speech model",
     )
     ap.add_argument("--no-local", action="store_true", help="podcasts only")
-    ap.add_argument("--import", dest="import_file", help="podcasts only")
+    ap.add_argument(
+        "--import",
+        dest="import_file",
+        action="append",
+        help="podcasts only; once per page, in order",
+    )
     ap.add_argument("--via", help="podcasts only, with --import")
     ap.add_argument(
         "--max-chars",
@@ -335,8 +340,8 @@ def main():
             args.append("--no-model-download")
         if a.no_local:
             args.append("--no-local")
-        if a.import_file:
-            args += ["--import", a.import_file]
+        for f in a.import_file or []:
+            args += ["--import", f]
         if a.via:
             args += ["--via", a.via]
         if a.lang:

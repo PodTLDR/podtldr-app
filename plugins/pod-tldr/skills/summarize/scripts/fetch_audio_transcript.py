@@ -673,7 +673,9 @@ def segments_from_items(items, via):
     if scale is None:
         # AssemblyAI counts milliseconds; elsewhere whole numbers past 10 hours are too.
         ints = all(isinstance(v, int) for v in starts)
-        scale = 1000 if via == "assemblyai" or (ints and max(starts) > 36000) else 1
+        scale = (
+            1000 if via.lower() == "assemblyai" or (ints and max(starts) > 36000) else 1
+        )
     out, last = [], None
     for x in items:
         text, start = _text_of(x), x.get(key)
@@ -700,6 +702,37 @@ def _untimed(text):
         if para:
             out.append((None, para))
     return out
+
+
+# What save_summary accepts as a language (server: summarizer_mcp.models.LANGUAGE).
+LANGUAGE_TAG = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
+# Whole language names some connectors give instead of a code.
+_LANGUAGE_NAMES = {
+    "english": "en",
+    "chinese": "zh",
+    "mandarin": "zh",
+    "cantonese": "yue",
+    "spanish": "es",
+    "french": "fr",
+    "german": "de",
+    "japanese": "ja",
+    "korean": "ko",
+    "portuguese": "pt",
+    "italian": "it",
+    "russian": "ru",
+    "dutch": "nl",
+    "hindi": "hi",
+    "arabic": "ar",
+}
+
+
+def language_tag(v):
+    """A connector's language (en_us, English, zh) as a tag like en-us, or None."""
+    if not isinstance(v, str):
+        return None
+    v = v.strip().replace("_", "-")
+    v = _LANGUAGE_NAMES.get(v.lower(), v)
+    return v if len(v) <= 35 and LANGUAGE_TAG.match(v) else None
 
 
 def parse_import(raw, via):
@@ -737,10 +770,12 @@ def parse_import(raw, via):
             "the file is not a transcript this script can read: give the "
             "connector's JSON result with timed segments, or SRT or WebVTT"
         )
-    return segs, lang if lang and len(lang) <= 12 else None
+    return segs, language_tag(lang)
 
 
 def load_import(path, via):
+    """(segments, language) from one saved result; a path may start with ~."""
+    path = os.path.expanduser(path)
     if not import_path_ok(path):
         raise Failed(
             "--import reads only a result Claude Code saved (its tool-results "
@@ -754,6 +789,24 @@ def load_import(path, via):
     if len(raw) > IMPORT_MAX:
         raise Failed("the saved result is over 20 MB")
     return parse_import(raw.decode("utf-8", "replace"), via)
+
+
+def load_imports(paths, via):
+    """The segments of every saved result, in the order given (a result in pages)."""
+    segs, lang = [], None
+    for path in paths:
+        more, plang = load_import(path, via)
+        segs += more
+        lang = lang or plang
+    if len(paths) > 1 and all(t is not None for t, _ in segs):
+        # Pages may repeat a segment at their edges; keep each start and text once.
+        seen, out = set(), []
+        for seg in sorted(segs, key=lambda x: x[0]):
+            if seg not in seen:
+                seen.add(seg)
+                out.append(seg)
+        segs = out
+    return segs, lang
 
 
 def service_name(via):
@@ -914,7 +967,8 @@ def _remember_model(name, device, path):
 
 
 def local_chosen():
-    """True once the user has set up local speech-to-text here (--prepare-local)."""
+    """True once --prepare-local has installed faster-whisper here (the model may
+    still be downloading: local_model_ready says)."""
     return bool(_setup_record())
 
 
@@ -1243,11 +1297,14 @@ def prepare_local():
     The model and device named in the environment are kept for later runs, which the
     queue watcher starts without the user's variables; with none named, the defaults."""
     deadline = local_deadline(time.monotonic(), PREPARE_BUDGET)
+    # Recorded only once faster-whisper loads (under uv, in the rerun), so a prepare
+    # that cannot install it does not count as set up; a model download that is
+    # not finished (exit 5) does, and the next prepare carries on with it.
+    fw = load_engine(["--prepare-local"], deadline)
     rec = _setup_record()
     rec["chosen_model"] = os.environ.get("POD_TLDR_LOCAL_MODEL", "").strip()
     rec["chosen_device"] = os.environ.get("POD_TLDR_LOCAL_DEVICE", "").strip().lower()
     _write_record(rec)
-    fw = load_engine(["--prepare-local"], deadline)
     device = local_device()
     for attempt in [device] + (["cpu"] if device == "cuda" else []):
         model_name = local_model_name(attempt)
@@ -1543,18 +1600,18 @@ def run(a):
             raise Failed(
                 "the episode has no audio file and no usable transcript in the feed"
             )
-    if not (got and got[1] in TIMED_TYPES) and a.import_file:
-        segs, ilang = load_import(a.import_file, a.via)
+    # Speech-to-text needs the audio: with none, an untimed feed transcript (got) is used.
+    needs_stt = not (got and got[1] in TIMED_TYPES) and (audio or not got)
+    if needs_stt and a.import_file:
+        segs, ilang = load_imports(a.import_file, a.via)
         meta.update(
             source="speech_to_text",
-            language=ilang or language,
+            language=ilang or language_tag(language),
             source_detail=f"{service_name(a.via)} speech-to-text, through its Claude connector",
         )
         render(meta, segs, a.max_chars, target, turns=True)
         return
-    if not (got and got[1] in TIMED_TYPES) and a.no_local:
-        if not audio:
-            raise Failed("the episode has no audio file for speech-to-text")
+    if needs_stt and a.no_local:
         print(f"Title: {meta.get('title') or '(unknown)'}")
         print(f"Episode: {target}")
         print(f"Audio URL: {audio}")
@@ -1650,7 +1707,9 @@ def main(argv=None):
         "--import",
         dest="import_file",
         metavar="FILE",
-        help="a speech-to-text connector's saved result for this episode",
+        action="append",
+        help="a speech-to-text connector's saved result for this episode; give "
+        "it once per page, in order, for a result in pages",
     )
     ap.add_argument(
         "--via",

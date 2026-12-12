@@ -71,6 +71,7 @@ RUN_TIMEOUT = 30 * 60
 # the 1-hour claim instead of being stopped half way.
 LOCAL_RUN_TIMEOUT = 55 * 60
 MAX_BACKOFF_MINUTES = 60
+MCP_LIST_TIMEOUT = 90
 LOG_LIMIT = 256 * 1024
 TOKEN_RE = re.compile(r"^ptd_[A-Za-z0-9_-]{43}$")
 UNIT = "pod-tldr-watch"
@@ -390,7 +391,8 @@ def connected_stt(claude: str) -> list:
             env=child_env(claude),
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            timeout=120,
+            # Inside the Bash tool's 2-minute limit, so `stt` always prints its answer.
+            timeout=MCP_LIST_TIMEOUT,
         )
     except (OSError, subprocess.TimeoutExpired):
         return []
@@ -427,12 +429,15 @@ def child_env(claude: str) -> dict:
 
 
 def local_stt() -> bool:
-    """True once local speech-to-text is set up: --prepare-local leaves this file."""
+    """True once local speech-to-text is set up: --prepare-local leaves this file
+    once faster-whisper is installed."""
     return (_home() / ".cache" / "pod-tldr" / "local-stt.json").is_file()
 
 
-def run_timeout() -> int:
-    return LOCAL_RUN_TIMEOUT if local_stt() else RUN_TIMEOUT
+def run_timeout(cfg: dict | None = None) -> int:
+    """Long enough for podcast speech-to-text, local or through a connector."""
+    slow = local_stt() or bool(stt_choice(cfg or {}))
+    return LOCAL_RUN_TIMEOUT if slow else RUN_TIMEOUT
 
 
 def run_claude(cfg: dict) -> tuple:
@@ -450,7 +455,7 @@ def run_claude(cfg: dict) -> tuple:
     stt = stt_choice(cfg)
     # fetch_transcript.py --check reports this, so the run knows which connector it may use.
     env["POD_TLDR_STT_CONNECTOR"] = f"{stt[0]} mcp__{stt[1]}__" if stt else "none"
-    limit = run_timeout()
+    limit = run_timeout(cfg)
     cwd = state_dir()
     cwd.mkdir(parents=True, exist_ok=True)
     try:
@@ -863,6 +868,24 @@ def status(args: argparse.Namespace) -> int:
 # ------------------------------------------------------------------ stt
 
 
+def refresh_installed_copy() -> None:
+    """Put this copy where the timer runs it, so a choice made here takes effect.
+
+    A watcher installed by an older plugin keeps running its own copy, which
+    knows nothing of what this one writes to config.json."""
+    here = Path(__file__).resolve()
+    target = installed_script()
+    if not target.parent.is_dir() or here == target.resolve():
+        return
+    try:
+        if target.exists() and target.read_bytes() == here.read_bytes():
+            return
+        shutil.copyfile(str(here), str(target))
+        os.chmod(target, 0o755)
+    except OSError as e:
+        print(f"note: could not update {target}: {e}", file=sys.stderr)
+
+
 def stt(args: argparse.Namespace) -> int:
     """List the known speech-to-text connectors; --use one for queue runs, or --off."""
     if not config_path().exists():
@@ -872,6 +895,7 @@ def stt(args: argparse.Namespace) -> int:
     if args.off:
         cfg.pop("stt", None)
         _write_json(config_path(), cfg)
+        refresh_installed_copy()
         print("Queue runs will not use a speech-to-text connector.")
         return OK
     claude = cfg.get("claude") or shutil.which("claude")
@@ -900,6 +924,7 @@ def stt(args: argparse.Namespace) -> int:
         return FAILED
     cfg["stt"] = {"service": match["service"], "server": match["server"]}
     _write_json(config_path(), cfg)
+    refresh_installed_copy()
     print(
         f"Queue runs will use {match['name']} for podcast episodes with no "
         "transcript in their feed."

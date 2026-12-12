@@ -649,3 +649,31 @@ def test_a_tampered_choice_is_ignored(env, server):
     server.replies = [1, 0]
     assert run(env, "tick").returncode == 0
     assert not [r for r in allowed(env) if "claude_ai_X" in r or r == "Bash(*)"]
+
+
+# ------------------------------------------------------------------ review fixes (PR 31)
+
+
+def test_a_chosen_connector_also_gives_a_run_55_minutes(tmp_path, monkeypatch):
+    w = load_watcher()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert w.run_timeout({}) == w.RUN_TIMEOUT
+    cfg = {"stt": {"service": "assemblyai", "server": "claude_ai_Assembly_AI"}}
+    assert w.run_timeout(cfg) == w.LOCAL_RUN_TIMEOUT
+
+
+def test_choosing_a_connector_updates_an_older_installed_copy(env, server):
+    assert install(env, server).returncode == 0
+    copy = env["home"] / ".local/state/pod-tldr/pod_tldr_watch.py"
+    copy.write_text("# the copy an older plugin installed\n")
+    (env["tmp"] / "mcp-list.txt").write_text(MCP_LIST, encoding="utf-8")
+    assert run(env, "stt", "--use", "assemblyai").returncode == 0
+    assert copy.read_bytes() == WATCHER.read_bytes()
+    copy.write_text("# older again\n")
+    assert run(env, "stt", "--off").returncode == 0
+    assert copy.read_bytes() == WATCHER.read_bytes()
+
+
+def test_mcp_list_ends_inside_the_bash_tools_two_minutes():
+    w = load_watcher()
+    assert w.MCP_LIST_TIMEOUT < 120

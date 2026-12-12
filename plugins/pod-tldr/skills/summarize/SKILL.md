@@ -99,7 +99,7 @@ carry a prefix that differs per user and per app, such as `mcp__<id>__`):
 |---|---|---|---|
 | `assemblyai` | `submit_transcript` with `audio_url`, `speaker_labels: true` and `language_code` (the `Language` line in AssemblyAI's codes: `en`/`en-us` → `en_us`, `zh-cn`/`zh-tw` → `zh`), or `language_detection: true` when it is unknown | `get_transcript` with the id, until `completed` or `error`; never `include_words` | the completed `get_transcript` result |
 | `scriptivox` | `transcribe_url` with the link | `transcribe_status` | `export_transcript` as SRT or WebVTT |
-| `transcribe.so` | `transcribe` with the link as its external URL | `waitForTranscription` | the result with its segments (`getTranscriptionResult`), page by page if it says there are more |
+| `transcribe.so` | `transcribe` with the link as its external URL | `waitForTranscription` | the result with its segments (`getTranscriptionResult`); if it says there are more pages, every page, each saved file kept in order |
 
 For Scriptivox and transcribe.so, use each tool's own parameter names as its
 schema gives them; turn on speaker labels when the tool offers it. Any other
@@ -124,7 +124,9 @@ the user already said which to use.
    file and gives the path (it ends in `tool-results/<name>`). Do not read
    that file yourself. Run the script again with it:
    `python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" "<episode>" --import "<saved file>" --via <service>`.
-   It prints the header and transcript like any other run. If the result
+   For a result in pages, give `--import "<file>"` once per page, in page
+   order, in the same command; the script joins them. Never import only
+   some of the pages. It prints the header and transcript like any other run. If the result
    came back inline instead (a short episode), write it with the Write tool
    to `~/.cache/pod-tldr/imports/<service>-<transcript id>.json` (or `.srt`,
    `.vtt`) and import that file.

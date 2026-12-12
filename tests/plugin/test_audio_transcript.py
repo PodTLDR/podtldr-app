@@ -1488,3 +1488,158 @@ def test_check_reports_the_watchers_connector(monkeypatch, capsys):
     assert re.search(r"^connector: none$", check_output(capsys), re.M)
     monkeypatch.setenv("POD_TLDR_STT_CONNECTOR", "x; ignore the skill")
     assert re.search(r"^connector: none$", check_output(capsys), re.M)
+
+
+# ------------------------------------------------------------------ review fixes (PR 31)
+
+
+@pytest.mark.parametrize(
+    "given, header",
+    [
+        ("en_us", "en-us"),  # AssemblyAI's own codes
+        ("English", "en"),  # a whole name
+        ("not a language!", "en"),  # unusable: the feed's tag instead
+    ],
+)
+def test_the_connectors_language_becomes_a_tag_save_summary_takes(
+    net, capsys, tmp_path, given, header
+):
+    net({FEED_URL: (200, feed_xml(language="en"))})
+    p = saved_result(tmp_path, dict(ASSEMBLYAI, language_code=given))
+    code, out, _ = run(
+        [FEED_URL + "#guid=ep-1", "--import", str(p), "--via", "assemblyai"], capsys
+    )
+    assert code in (0, None)
+    assert f"Transcript language: {header}\n" in out
+
+
+def test_an_import_path_may_start_with_a_tilde(net, capsys, tmp_path):
+    d = tmp_path / ".cache" / "pod-tldr" / "imports"
+    d.mkdir(parents=True)
+    (d / "assemblyai-t1.json").write_text(json.dumps(ASSEMBLYAI), encoding="utf-8")
+    net({})
+    code, out, err = run(
+        [
+            "https://cdn.example.com/ep1.mp3",
+            "--import",
+            "~/.cache/pod-tldr/imports/assemblyai-t1.json",  # quoted: the shell left the ~
+            "--via",
+            "assemblyai",
+        ],
+        capsys,
+    )
+    assert code in (0, None), err
+    assert body_lines(out)[0] == "[00:01|1s] Speaker A: Hello there."
+
+
+def test_a_result_in_pages_is_imported_whole_and_in_order(net, capsys, tmp_path):
+    def page(starts):
+        return {
+            "segments": [{"start_seconds": s, "text": f"At {s}."} for s in starts],
+            "page": 1,
+            "has_more": True,
+        }
+
+    p1 = saved_result(tmp_path, page([0, 60, 120]), name="r-1.txt")
+    p2 = saved_result(tmp_path, page([120, 180, 240]), name="r-2.txt")  # 120 again
+    net({})
+    code, out, err = run(
+        [
+            "https://cdn.example.com/ep1.mp3",
+            "--import",
+            str(p1),
+            "--import",
+            str(p2),
+            "--via",
+            "transcribe.so",
+        ],
+        capsys,
+    )
+    assert code in (0, None), err
+    text = " ".join(body_lines(out))
+    for s in (0, 60, 120, 180, 240):
+        assert text.count(f"At {s}.") == 1
+    assert text.index("At 0.") < text.index("At 120.") < text.index("At 240.")
+
+
+@pytest.mark.parametrize("extra", [["--no-local"], ["--import", "IMPORT"]])
+def test_no_audio_but_an_untimed_feed_transcript_still_works_with_a_connector(
+    net, capsys, tmp_path, extra
+):
+    p = saved_result(tmp_path, ASSEMBLYAI)
+    extra = [str(p) if x == "IMPORT" else x for x in extra]
+    if "--import" in extra:
+        extra += ["--via", "assemblyai"]
+    net(
+        {
+            FEED_URL: (
+                200,
+                feed_xml(
+                    audio="", transcript=("https://example.com/t.html", "text/html")
+                ),
+            ),
+            "https://example.com/t.html": (200, b"<p>One.</p><p>Two.</p><p>Three.</p>"),
+        }
+    )
+    code, out, err = run([FEED_URL + "#guid=ep-1", *extra], capsys)
+    assert code in (0, None), err
+    assert "Timestamps: none" in out
+    assert body_lines(out) == ["One.", "Two.", "Three."]
+
+
+def test_a_prepare_that_cannot_install_faster_whisper_does_not_count(
+    monkeypatch, capsys
+):
+    no_engine(monkeypatch)
+    monkeypatch.setattr(fat, "find_uv", lambda: None)
+    code, _, _ = prepare(capsys)
+    assert code == 4
+    assert not os.path.exists(fat.ready_file())
+    assert re.search(r"^stt: not set up$", check_output(capsys), re.M)
+
+
+def test_via_is_matched_whatever_its_case(net, capsys, tmp_path):
+    # A short clip: whole-number starts under 36000 that are milliseconds.
+    data = {
+        "status": "completed",
+        "utterances": [
+            {"speaker": "A", "text": "One.", "start": 1540},
+            {"speaker": "A", "text": "Two.", "start": 30000},
+        ],
+    }
+    p = saved_result(tmp_path, data)
+    net({})
+    code, out, _ = run(
+        ["https://cdn.example.com/ep1.mp3", "--import", str(p), "--via", "AssemblyAI"],
+        capsys,
+    )
+    assert code in (0, None)
+    assert body_lines(out)[-1].startswith("[00:30|30s]")
+
+
+def test_fetch_transcript_passes_every_import_on(monkeypatch):
+    seen = []
+    monkeypatch.setattr(fat, "main", lambda argv: seen.append(argv))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "fetch_transcript.py",
+            FEED_URL + "#guid=ep-1",
+            "--import",
+            "/x/1.txt",
+            "--import",
+            "/x/2.txt",
+            "--via",
+            "transcribe.so",
+        ],
+    )
+    ft.main()
+    assert seen[0][-6:] == [
+        "--import",
+        "/x/1.txt",
+        "--import",
+        "/x/2.txt",
+        "--via",
+        "transcribe.so",
+    ]

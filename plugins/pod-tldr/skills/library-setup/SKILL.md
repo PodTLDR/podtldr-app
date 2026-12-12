@@ -145,8 +145,11 @@ watcher." Then go to step 5, without creating a device token.
 
 Otherwise run `WATCH status --json`. If `installed` is true, tell the user
 the watcher is already on (its `timer` and `last_result`), and ask whether to
-keep it, reinstall it or remove it. Keep: go to step 5. Reinstall: go on
-with 4b (it replaces the token). Remove: do 4d.
+keep it, reinstall it or remove it. Keep: run
+`WATCH install --interval <its interval_seconds>`, which keeps its token and
+refreshes the watcher's own copy and timer (one installed by an older plugin
+runs an older copy, which ignores what 5a and 5b set up), then go to step 5.
+Reinstall: go on with 4b (it replaces the token). Remove: do 4d.
 
 ### 4b. Ask
 
@@ -285,7 +288,8 @@ each with `connected`.
   watcher use <name> for podcast episodes with no transcript? It transcribes
   an hour in about a minute, and uses your <name> credit with each one." With
   several, offer each. Yes: run `WATCH stt --use <service>` and report its
-  line. No: leave it.
+  line (it also updates the copy of the watcher the timer runs). No: leave
+  it.
 - `chosen` is set: say in one line which one the watcher uses, and that
   `WATCH stt --off` stops it.
 
@@ -318,10 +322,7 @@ speech model (the size above) and may take a few minutes. Run, with the Bash
 tool's longest timeout (600000 ms):
 `python3 "${CLAUDE_PLUGIN_ROOT}/skills/summarize/scripts/fetch_transcript.py" --prepare-local`.
 
-- `0`: report its "ready" line (the model and the CPU or GPU) in one line. If
-  step 4 kept a watcher that was already installed, its copy may be older and
-  stop long podcast runs early: refresh it with
-  `WATCH install --interval <its interval_seconds>`, which keeps its token.
+- `0`: report its "ready" line (the model and the CPU or GPU) in one line.
 - `5`: the download is not finished; run the same command again, up to 3 runs
   in all. If it is still not done, say that the download continues the next
   time `/library-setup` runs, and that until then queue runs fail podcast
