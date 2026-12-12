@@ -5,6 +5,7 @@ No test reaches the network or a paid API: http_request, ffmpeg and the clock ar
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -317,35 +318,163 @@ def test_speech_to_text_not_set_up_is_a_clear_failure(net, capsys, monkeypatch):
 SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
 
 
+# Every variable fetch_transcript.child_env() passes on, as spelled out there.
+TRANSCRIPT_CHILD_ENV = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TERM",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_MESSAGES",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "all_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "SYSTEMROOT",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "HF_HOME",
+    "HF_HUB_CACHE",
+    "HF_HUB_OFFLINE",
+    "HF_ENDPOINT",
+    "CUDA_VISIBLE_DEVICES",
+    "LD_LIBRARY_PATH",
+    "OMP_NUM_THREADS",
+    "CLAUDE_CONFIG_DIR",
+    "POD_TLDR_ALLOW_PRIVATE",
+    "POD_TLDR_MAX_AUDIO_MB",
+    "POD_TLDR_LOCAL_STT_TIMEOUT",
+    "POD_TLDR_LOCAL_MODEL",
+    "POD_TLDR_LOCAL_DEVICE",
+)
+
+
+def environ_reads(tree):
+    """Each read of the environment: (call or subscript node, its name argument)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            f = node.func
+            if isinstance(f, ast.Attribute) and f.attr == "get" and is_environ(f.value):
+                yield node, node.args[0] if node.args else None
+            elif (isinstance(f, ast.Attribute) and f.attr == "getenv") or (
+                isinstance(f, ast.Name) and f.id == "getenv"
+            ):
+                yield node, node.args[0] if node.args else None
+        elif isinstance(node, ast.Subscript) and is_environ(node.value):
+            yield node, node.slice
+
+
+def is_environ(node) -> bool:
+    return (isinstance(node, ast.Attribute) and node.attr == "environ") or (
+        isinstance(node, ast.Name) and node.id == "environ"
+    )
+
+
+def iterates_environ(tree) -> bool:
+    """os.environ looped over, copied, unpacked or listed, directly or through
+    .items(), .keys(), .values() or .copy()."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in (
+            "items",
+            "keys",
+            "values",
+            "copy",
+        ):
+            if is_environ(node.value):
+                return True
+        if isinstance(node, (ast.For, ast.comprehension)) and is_environ(node.iter):
+            return True
+        if isinstance(node, ast.Starred | ast.keyword) and is_environ(node.value):
+            return True
+        if isinstance(node, ast.Call) and any(is_environ(a) for a in node.args):
+            return True
+        if isinstance(node, ast.Dict) and any(
+            k is None and is_environ(v) for k, v in zip(node.keys, node.values)
+        ):
+            return True
+        if isinstance(node, ast.BinOp) and (
+            is_environ(node.left) or is_environ(node.right)
+        ):
+            return True
+    return False
+
+
+def plugin_sources():
+    plugin = SCRIPTS.parents[2]
+    found = [p for p in plugin.rglob("*.py") if "vendor" not in p.parts]
+    names = {p.name for p in found}
+    assert {
+        "fetch_transcript.py",
+        "fetch_audio_transcript.py",
+        "pod_tldr_watch.py",
+    } <= names
+    return found
+
+
 def test_the_scripts_read_no_api_key():
     """The plugin directory refuses a plugin that reads a credential from the user's
-    environment or files, or hands a started program the whole environment. Every
-    variable is read by a literal name, or through a CHILD_ENV_NAMES allowlist, and
-    none is a key."""
-    plugin = SCRIPTS.parents[2]
-    whole_env = re.compile(
-        r"environ\.(items|copy|keys|values)\(|dict\(os\.environ|\*\*os\.environ"
-        r"|os\.environ\s*\||in os\.environ\s*[:)]"
-    )
-    for path in plugin.rglob("*.py"):
-        if "vendor" in path.parts:
-            continue
+    environment or files, hands a started program the whole environment, or reads
+    a variable whose name is known only at run time. Every variable is read by a
+    literal name, and none is a key."""
+    for path in plugin_sources():
         text = path.read_text()
-        for name in re.findall(r"environ(?:\.get\(|\[)\s*([^,)\]]+)", text):
-            if name == "name":  # only in child_env, checked below
-                assert "for name in CHILD_ENV_NAMES if name in os.environ" in text
-                continue
-            assert re.fullmatch(r'"[A-Z_]+"', name), (path.name, name)
-            assert not SECRET_NAME.search(name), (path.name, name)
-        assert "keys.env" not in text and "getenv" not in text, path.name
-        assert not whole_env.search(text), path.name
-        for block in re.findall(r"CHILD_ENV_NAMES = \((.*?)\n\)", text, re.S):
-            names = re.findall(r'"([A-Za-z_]+)"', block)
-            assert names, path.name
-            assert not [n for n in names if SECRET_NAME.search(n)], path.name
+        tree = ast.parse(text)
+        reads = list(environ_reads(tree))
+        assert reads, path.name
+        for node, arg in reads:
+            where = (path.name, node.lineno)
+            assert isinstance(arg, ast.Constant) and isinstance(arg.value, str), where
+            assert re.fullmatch(r"[A-Za-z_]+", arg.value), where
+            assert not SECRET_NAME.search(arg.value), (where, arg.value)
+        assert not iterates_environ(tree), path.name
+        assert "keys.env" not in text, path.name
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "env = {n: os.environ[n] for n in NAMES}",
+        "env = {n: os.environ.get(n) for n in NAMES}",
+        "v = os.getenv(name)",
+        "env = dict(os.environ)",
+        "env = {**os.environ}",
+        "env = os.environ.copy()",
+        "for k, v in os.environ.items():\n    pass",
+        "env = {k: v for k, v in os.environ.items() if k in NAMES}",
+    ],
+)
+def test_the_environment_check_catches_run_time_names(source):
+    tree = ast.parse(source)
+    literal = all(isinstance(a, ast.Constant) for _, a in environ_reads(tree))
+    assert iterates_environ(tree) or not literal
 
 
 def test_started_programs_get_only_the_allowlisted_variables(monkeypatch):
+    for name in TRANSCRIPT_CHILD_ENV:
+        monkeypatch.setenv(name, "v-" + name)
     for name in (
         "GROQ_API_KEY",
         "AWS_SECRET_ACCESS_KEY",
@@ -354,16 +483,19 @@ def test_started_programs_get_only_the_allowlisted_variables(monkeypatch):
         "DATABASE_URL",
         "HF_TOKEN",
         "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
     ):
         monkeypatch.setenv(name, "x")
-    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
-    monkeypatch.setenv("LC_ALL", "C.UTF-8")
-    monkeypatch.setenv("POD_TLDR_LOCAL_MODEL", "small")
     env = ft.child_env()
-    assert set(env) <= set(ft.CHILD_ENV_NAMES)
-    assert env["HTTPS_PROXY"] == "http://proxy.example:3128"
-    assert env["LC_ALL"] == "C.UTF-8" and env["POD_TLDR_LOCAL_MODEL"] == "small"
-    assert env["PATH"]
+    assert env == {name: "v-" + name for name in TRANSCRIPT_CHILD_ENV}
+
+
+def test_unset_variables_are_left_out(monkeypatch):
+    for name in TRANSCRIPT_CHILD_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    assert ft.child_env() == {"PATH": "/usr/bin"}
 
 
 def test_a_redirect_into_the_users_network_is_refused(monkeypatch):

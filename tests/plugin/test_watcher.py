@@ -556,8 +556,28 @@ def load_watcher():
     return mod
 
 
+def load_transcript_script():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "fetch_transcript_under_test", TRANSCRIPT
+    )
+    ft = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ft)
+    return ft
+
+
+# Every variable the transcript script passes on, plus the ones only the
+# headless claude needs (Node's certificates).
+EVERY_ALLOWED = tuple(
+    re.findall(r'^\s+"([A-Za-z_]+)": os\.environ\.get', TRANSCRIPT.read_text(), re.M)
+) + ("NODE_EXTRA_CA_CERTS", "NODE_USE_SYSTEM_CA")
+
+
 def test_the_headless_claude_gets_only_the_allowlisted_variables(monkeypatch):
     w = load_watcher()
+    for name in EVERY_ALLOWED:
+        monkeypatch.setenv(name, "v-" + name)
     for name in (
         "GH_PAT",
         "DATABASE_URL",
@@ -570,34 +590,24 @@ def test_the_headless_claude_gets_only_the_allowlisted_variables(monkeypatch):
         "CLAUDE_AGENT_SDK_VERSION",
     ):
         monkeypatch.setenv(name, "x")
-    kept = {
-        "CLAUDE_CONFIG_DIR": "/c",
-        "XDG_CONFIG_HOME": "/x",
-        "HF_HOME": "/data/hf",
-        "LD_LIBRARY_PATH": "/opt/cuda/lib",
-        "NODE_EXTRA_CA_CERTS": "/ca.pem",
-        "HTTPS_PROXY": "http://proxy.example:3128",
-        "POD_TLDR_LOCAL_MODEL": "small",
-    }
-    for name, value in kept.items():
-        monkeypatch.setenv(name, value)
     env = w.child_env("/opt/claude/bin/claude")
-    assert set(env) <= set(w.CHILD_ENV_NAMES)
-    assert {k: env[k] for k in kept} == kept
+    assert set(env) == set(EVERY_ALLOWED)
+    assert all(env[k] == "v-" + k for k in EVERY_ALLOWED if k != "PATH")
     assert env["PATH"].split(os.pathsep)[0] == "/opt/claude/bin"
+    assert env["PATH"].split(os.pathsep)[-1] == "v-PATH"
 
 
-def test_the_headless_claude_passes_on_what_the_transcript_script_needs():
+def test_the_headless_claude_passes_on_what_the_transcript_script_needs(
+    monkeypatch,
+):
     """The transcript script runs under the headless claude, so every variable it
-    passes to yt-dlp and speech-to-text has to reach it."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "fetch_transcript_under_test", TRANSCRIPT
-    )
-    ft = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(ft)
-    assert set(ft.CHILD_ENV_NAMES) <= set(load_watcher().CHILD_ENV_NAMES)
+    passes to yt-dlp and speech-to-text has to reach it. Both spell their lists
+    out, so this keeps them from drifting apart."""
+    for name in EVERY_ALLOWED:
+        monkeypatch.setenv(name, "v-" + name)
+    ft = load_transcript_script()
+    assert len(ft.child_env()) > 40
+    assert set(ft.child_env()) <= set(load_watcher().child_env("/x/claude"))
 
 
 @pytest.mark.parametrize("set_up, limit", [(False, 30), (True, 55)])
