@@ -6,6 +6,7 @@ one of those must be a tool the Pod TLDR server exposes.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -84,11 +85,50 @@ def test_page_has_no_artifact_store_or_cloud_trigger():
         assert gone not in js, gone
 
 
-def test_the_plugin_ships_no_html():
-    """The plugin directory refuses HTML from organizations that are not Verified."""
+# What the plugin directory accepts from organizations that are not Verified, plus `.py` and the
+# vendored library's LICENSE until those leave the plugin too.
+SHIPPABLE = {
+    ".md",
+    ".txt",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".ico",
+}
+SHIPPABLE_FOR_NOW = {".py"}
+
+
+def test_the_plugin_ships_only_allowed_file_types():
     assert not PAGE.is_symlink() and PAGE.is_file()
-    shipped = [p for p in PLUGIN.rglob("*") if p.suffix.lower() in {".html", ".htm"}]
-    assert not shipped, shipped
+    listed = subprocess.run(
+        ["git", "ls-files", "--", str(PLUGIN)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert listed, "git lists no plugin files"
+    other = [
+        f
+        for f in listed
+        if Path(f).suffix.lower() not in SHIPPABLE | SHIPPABLE_FOR_NOW
+        and Path(f).name != "LICENSE"
+    ]
+    assert not other, other
+
+
+def test_setup_checks_the_page_hash():
+    """A deleted or re-pointed tag must not get a different page published."""
+    text = SETUP.read_text(encoding="utf-8")
+    digest = hashlib.sha256(PAGE.read_bytes()).hexdigest()
+    assert re.findall(r"\b[0-9a-f]{64}\b", text) == [digest], (
+        "update the page's SHA-256 in library-setup (and bump the plugin version)"
+    )
 
 
 def test_setup_fetches_the_page_pinned_to_the_plugin_version():

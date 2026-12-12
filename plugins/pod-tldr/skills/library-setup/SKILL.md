@@ -93,9 +93,20 @@ Use your scratchpad directory for `<scratchpad>`, or the working directory if
 you have none. Use this URL as written: not `main`, and not another tag. If
 the download fails (no network, or GitHub refuses), tell the user the library
 page could not be fetched, say why, and stop this step; do not write a page of
-your own instead. Read the whole downloaded file before publishing it. It must
-be a single HTML page that begins with `<!DOCTYPE html>` and calls the
-`Pod_TLDR` tools; if it is anything else, do not publish it.
+your own instead.
+
+Then check that the download is exactly the page this version was tested
+with. Its SHA-256 must be:
+
+```text
+b08b401d7faafaa8dabab6d2454472cd451d903814315cde9c106e6bc0698bfa
+```
+
+Compute it with `sha256sum "<scratchpad>/pod-tldr-library.html"` (on macOS,
+`shasum -a 256 "<scratchpad>/pod-tldr-library.html"`) and compare the whole
+value. If it differs, do not publish: delete the download, tell the user the
+page on GitHub does not match this plugin version, and stop this step. Then
+read the whole downloaded file before publishing it.
 
 If the Artifact tool's quickstart has not run in this session, call it with
 `intent: "other"` first. Then publish the copy with the Artifact tool:

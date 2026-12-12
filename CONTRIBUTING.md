@@ -61,8 +61,8 @@ If you change `server/pyproject.toml`, run `uv lock` and commit `uv.lock`; CI fa
 The library page (`summary-page/index.html`) is not shipped in the plugin: `/library-setup` downloads it from the Git tag `pod-tldr-v<version>`, so each plugin version gets the page it was tested with. To release a new plugin version:
 
 1. Bump `version` in `plugins/pod-tldr/.claude-plugin/plugin.json`.
-2. Change the tag in the page URL in `plugins/pod-tldr/skills/library-setup/SKILL.md` to match (`tests/plugin/test_page_manifest.py` fails until they agree).
-3. Merge. The `Plugin tag` workflow then tags the merge commit `pod-tldr-v<version>` and checks the URL answers. Until it has run (about a minute), `/library-setup` on the new version can't fetch the page.
+2. Change the tag in the page URL in `plugins/pod-tldr/skills/library-setup/SKILL.md` to match. If the page changed, also put its new SHA-256 (`sha256sum summary-page/index.html`) in that skill. `tests/plugin/test_page_manifest.py` fails until both agree.
+3. Merge. Once the `Test` workflow passes on the merge commit, the `Plugin tag` workflow tags it `pod-tldr-v<version>` and checks the URL answers. Until then (a few minutes), `/library-setup` on the new version can't fetch the page. If the tests fail on `main`, no tag is made: fix `main`, or run `Plugin tag` by hand once it is green.
 
 A change to the page needs a version bump too: tags never move, and CI fails when the page differs from the current version's tag.
 
