@@ -6,6 +6,7 @@ one of those must be a tool the Pod TLDR server exposes.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -16,7 +17,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugins" / "pod-tldr"
-PAGE = PLUGIN / "page" / "index.html"
+PAGE = ROOT / "summary-page" / "index.html"
 SETUP = PLUGIN / "skills" / "library-setup" / "SKILL.md"
 SERVER_APP = ROOT / "server" / "src" / "summarizer_mcp" / "app.py"
 
@@ -84,9 +85,65 @@ def test_page_has_no_artifact_store_or_cloud_trigger():
         assert gone not in js, gone
 
 
-def test_summary_page_points_at_the_plugin_page():
-    link = ROOT / "summary-page" / "index.html"
-    assert link.resolve() == PAGE.resolve()
+# What the plugin directory accepts from organizations that are not Verified, plus `.py` and the
+# vendored library's LICENSE until those leave the plugin too.
+SHIPPABLE = {
+    ".md",
+    ".txt",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".ico",
+}
+SHIPPABLE_FOR_NOW = {".py"}
+
+
+def test_the_plugin_ships_only_allowed_file_types():
+    assert not PAGE.is_symlink() and PAGE.is_file()
+    listed = subprocess.run(
+        ["git", "ls-files", "--", str(PLUGIN)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert listed, "git lists no plugin files"
+    other = [
+        f
+        for f in listed
+        if Path(f).suffix.lower() not in SHIPPABLE | SHIPPABLE_FOR_NOW
+        and Path(f).name != "LICENSE"
+    ]
+    assert not other, other
+
+
+def test_setup_checks_the_page_hash():
+    """A deleted or re-pointed tag must not get a different page published."""
+    text = SETUP.read_text(encoding="utf-8")
+    digest = hashlib.sha256(PAGE.read_bytes()).hexdigest()
+    assert re.findall(r"\b[0-9a-f]{64}\b", text) == [digest], (
+        "update the page's SHA-256 in library-setup (and bump the plugin version)"
+    )
+
+
+def test_setup_fetches_the_page_pinned_to_the_plugin_version():
+    """The tag workflow makes pod-tldr-v<version>; the skill must ask for exactly that copy."""
+    text = SETUP.read_text(encoding="utf-8")
+    version = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text())[
+        "version"
+    ]
+    url = (
+        "https://raw.githubusercontent.com/PodTLDR/podtldr-app/"
+        f"pod-tldr-v{version}/summary-page/index.html"
+    )
+    urls = re.findall(r"https://raw\.githubusercontent\.com/\S+?(?=\")", text)
+    assert urls == [url]
+    assert "CLAUDE_PLUGIN_ROOT}/page" not in text
 
 
 def test_summarize_now_uses_room_and_setup_declares_it():

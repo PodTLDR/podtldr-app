@@ -184,7 +184,7 @@ Works with `watch?v=`, `youtu.be/`, `/shorts/`, `/live/`, `/embed/` links and ba
 
 ## The library page
 
-The page source is [`page/index.html`](page/index.html) (`summary-page/index.html` at the root of the repository links to it). It holds no data of its own: it lists your library and queue through Pod TLDR on your claude.ai account (the plugin's connector when the plugin is installed in claude.ai, or a custom connector named exactly `Pod_TLDR`; one named `Pod TLDR`, the name before 0.7.1, works too; a Claude Code-only install can't serve it), polling the queue every 30 seconds, and adds, retries and deletes through the same tools. It can also summarize a transcript you paste, with Claude, and save it to the library. The first time it calls Pod TLDR, claude.ai asks you once to allow it.
+The page source is [`summary-page/index.html`](../../summary-page/index.html) at the root of the repository, outside the plugin: the plugin ships no HTML. `/library-setup` downloads the copy tagged `pod-tldr-v<version>` for the installed plugin version from GitHub and publishes it, so the page always matches the tools that version declares. It holds no data of its own: it lists your library and queue through Pod TLDR on your claude.ai account (the plugin's connector when the plugin is installed in claude.ai, or a custom connector named exactly `Pod_TLDR`; one named `Pod TLDR`, the name before 0.7.1, works too; a Claude Code-only install can't serve it), polling the queue every 30 seconds, and adds, retries and deletes through the same tools. It can also summarize a transcript you paste, with Claude, and save it to the library. The first time it calls Pod TLDR, claude.ai asks you once to allow it.
 
 ## License
 

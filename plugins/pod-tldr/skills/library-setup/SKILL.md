@@ -64,7 +64,7 @@ If `get_settings` returned a `page_url`, the user already has a library page.
 Ask what to do with it, offering these options in this order:
 
 1. **Update existing library page in place (Recommended)**: republish the
-   plugin's latest page to the same link, so bookmarks and links already sent keep
+   page that goes with this plugin version to the same link, so bookmarks and links already sent keep
    working.
 2. **Keep existing as is**: leave the page unchanged. Skip to step 4.
 3. **Publish a new one**: a new page with a new link, saved in step 3. The
@@ -78,15 +78,35 @@ follow the rest of this step, publishing with `url` set to `page_url` and
 the same `capabilities`, and leave out `icon` so the page keeps its own. The
 link does not change, so skip step 3.
 
-The page is bundled with the plugin. The Artifact tool only publishes files
-under the working directory or your scratchpad directory, so copy it first:
+The page is not part of the plugin. It lives in the plugin's public
+repository, and each plugin version has a Git tag that fixes the page this
+version goes with, so the page always matches the tools declared below. Fetch
+that exact copy into a file, because the Artifact tool only publishes files
+under the working directory or your scratchpad directory:
 
 ```bash
-cp "${CLAUDE_PLUGIN_ROOT}/page/index.html" "<scratchpad>/pod-tldr-library.html"
+curl -fsSL --proto '=https' -o "<scratchpad>/pod-tldr-library.html" \
+  "https://raw.githubusercontent.com/PodTLDR/podtldr-app/pod-tldr-v0.9.1/summary-page/index.html"
 ```
 
 Use your scratchpad directory for `<scratchpad>`, or the working directory if
-you have none. Read the whole copied file before publishing it.
+you have none. Use this URL as written: not `main`, and not another tag. If
+the download fails (no network, or GitHub refuses), tell the user the library
+page could not be fetched, say why, and stop this step; do not write a page of
+your own instead.
+
+Then check that the download is exactly the page this version was tested
+with. Its SHA-256 must be:
+
+```text
+b08b401d7faafaa8dabab6d2454472cd451d903814315cde9c106e6bc0698bfa
+```
+
+Compute it with `sha256sum "<scratchpad>/pod-tldr-library.html"` (on macOS,
+`shasum -a 256 "<scratchpad>/pod-tldr-library.html"`) and compare the whole
+value. If it differs, do not publish: delete the download, tell the user the
+page on GitHub does not match this plugin version, and stop this step. Then
+read the whole downloaded file before publishing it.
 
 If the Artifact tool's quickstart has not run in this session, call it with
 `intent: "other"` first. Then publish the copy with the Artifact tool:

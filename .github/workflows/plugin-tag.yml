@@ -1,0 +1,54 @@
+name: Plugin tag
+
+# /library-setup downloads the library page from the tag pod-tldr-v<version>
+# (summary-page/index.html at that tag), so every plugin version on main needs its tag.
+# This makes it once the Test workflow has passed on main, and never moves an existing one.
+
+on:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag the plugin version
+    runs-on: ubuntu-latest
+    # Only a commit whose tests passed on main gets a tag.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+      - name: Create pod-tldr-v<version> if it is missing
+        run: |
+          version=$(jq -r .version plugins/pod-tldr/.claude-plugin/plugin.json)
+          tag="pod-tldr-v$version"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            if ! git diff --quiet "$tag" HEAD -- summary-page/index.html; then
+              echo "::error::summary-page/index.html changed but $tag already exists. Bump the plugin version (and the tag in library-setup's URL) so users get the new page."
+              exit 1
+            fi
+            echo "$tag already exists and matches."
+            exit 0
+          fi
+          git tag "$tag" HEAD
+          git push origin "refs/tags/$tag"
+          url="https://raw.githubusercontent.com/PodTLDR/podtldr-app/$tag/summary-page/index.html"
+          for _ in $(seq 1 12); do
+            curl -fsS -o /dev/null "$url" && { echo "Live: $url"; exit 0; }
+            sleep 5
+          done
+          echo "::error::$url is not reachable after tagging"
+          exit 1

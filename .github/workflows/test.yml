@@ -83,6 +83,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      # The library page is published from the tag pod-tldr-v<version>, which never moves,
+      # so a changed page needs a new plugin version.
+      - name: The library page matches its version's tag
+        run: |
+          tag="pod-tldr-v$(jq -r .version plugins/pod-tldr/.claude-plugin/plugin.json)"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null \
+             && ! git diff --quiet "$tag" HEAD -- summary-page/index.html; then
+            echo "::error::summary-page/index.html differs from $tag. Bump the plugin version and the tag in library-setup's URL."
+            exit 1
+          fi
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
