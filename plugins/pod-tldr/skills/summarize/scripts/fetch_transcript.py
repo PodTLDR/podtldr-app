@@ -48,61 +48,6 @@ CERTIFICATES_HINT = (
     "\nhint: this Python cannot check HTTPS certificates. With Python from python.org "
     "on a Mac, run `Install Certificates.command` in its Applications folder once."
 )
-# The only variables passed to programs this script starts (yt-dlp, the user's
-# speech-to-text Python): where things are (yt-dlp's config and the keyring for
-# --cookies-from-browser included), language, proxy and certificates, the speech
-# model cache and GPU, and this plugin's own settings. None is a key.
-CHILD_ENV_NAMES = (
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-    "TERM",
-    "TMPDIR",
-    "TMP",
-    "TEMP",
-    "LANG",
-    "LANGUAGE",
-    "LC_ALL",
-    "LC_CTYPE",
-    "LC_MESSAGES",
-    "XDG_CONFIG_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_DATA_HOME",
-    "XDG_STATE_HOME",
-    "XDG_RUNTIME_DIR",
-    "DBUS_SESSION_BUS_ADDRESS",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "ALL_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "all_proxy",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "REQUESTS_CA_BUNDLE",
-    "CURL_CA_BUNDLE",
-    "SYSTEMROOT",
-    "USERPROFILE",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "HF_HOME",
-    "HF_HUB_CACHE",
-    "HF_HUB_OFFLINE",
-    "HF_ENDPOINT",
-    "CUDA_VISIBLE_DEVICES",
-    "LD_LIBRARY_PATH",
-    "OMP_NUM_THREADS",
-    "CLAUDE_CONFIG_DIR",
-    "POD_TLDR_ALLOW_PRIVATE",
-    "POD_TLDR_MAX_AUDIO_MB",
-    "POD_TLDR_LOCAL_STT_TIMEOUT",
-    "POD_TLDR_LOCAL_MODEL",
-    "POD_TLDR_LOCAL_DEVICE",
-)
 
 
 def video_id_or_none(s: str):
@@ -191,8 +136,65 @@ def fetch_page_facts(vid: str) -> dict:
 
 
 def child_env() -> dict:
-    """The variables in CHILD_ENV_NAMES that are set, and no others."""
-    return {name: os.environ[name] for name in CHILD_ENV_NAMES if name in os.environ}
+    """The allowlisted variables that are set, and no others. Each is named
+    literally: a plugin may not read a variable whose name is known only at run
+    time, nor go through os.environ."""
+    # The only variables passed to programs this script starts (yt-dlp, the user's
+    # speech-to-text Python): where things are (yt-dlp's config and the keyring for
+    # --cookies-from-browser included), language, proxy and certificates, the speech
+    # model cache and GPU, and this plugin's own settings. None is a key.
+    env = {
+        "PATH": os.environ.get("PATH"),
+        "HOME": os.environ.get("HOME"),
+        "USER": os.environ.get("USER"),
+        "LOGNAME": os.environ.get("LOGNAME"),
+        "SHELL": os.environ.get("SHELL"),
+        "TERM": os.environ.get("TERM"),
+        "TMPDIR": os.environ.get("TMPDIR"),
+        "TMP": os.environ.get("TMP"),
+        "TEMP": os.environ.get("TEMP"),
+        "LANG": os.environ.get("LANG"),
+        "LANGUAGE": os.environ.get("LANGUAGE"),
+        "LC_ALL": os.environ.get("LC_ALL"),
+        "LC_CTYPE": os.environ.get("LC_CTYPE"),
+        "LC_MESSAGES": os.environ.get("LC_MESSAGES"),
+        "XDG_CONFIG_HOME": os.environ.get("XDG_CONFIG_HOME"),
+        "XDG_CACHE_HOME": os.environ.get("XDG_CACHE_HOME"),
+        "XDG_DATA_HOME": os.environ.get("XDG_DATA_HOME"),
+        "XDG_STATE_HOME": os.environ.get("XDG_STATE_HOME"),
+        "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR"),
+        "DBUS_SESSION_BUS_ADDRESS": os.environ.get("DBUS_SESSION_BUS_ADDRESS"),
+        "HTTP_PROXY": os.environ.get("HTTP_PROXY"),
+        "HTTPS_PROXY": os.environ.get("HTTPS_PROXY"),
+        "NO_PROXY": os.environ.get("NO_PROXY"),
+        "ALL_PROXY": os.environ.get("ALL_PROXY"),
+        "http_proxy": os.environ.get("http_proxy"),
+        "https_proxy": os.environ.get("https_proxy"),
+        "no_proxy": os.environ.get("no_proxy"),
+        "all_proxy": os.environ.get("all_proxy"),
+        "SSL_CERT_FILE": os.environ.get("SSL_CERT_FILE"),
+        "SSL_CERT_DIR": os.environ.get("SSL_CERT_DIR"),
+        "REQUESTS_CA_BUNDLE": os.environ.get("REQUESTS_CA_BUNDLE"),
+        "CURL_CA_BUNDLE": os.environ.get("CURL_CA_BUNDLE"),
+        "SYSTEMROOT": os.environ.get("SYSTEMROOT"),
+        "USERPROFILE": os.environ.get("USERPROFILE"),
+        "APPDATA": os.environ.get("APPDATA"),
+        "LOCALAPPDATA": os.environ.get("LOCALAPPDATA"),
+        "HF_HOME": os.environ.get("HF_HOME"),
+        "HF_HUB_CACHE": os.environ.get("HF_HUB_CACHE"),
+        "HF_HUB_OFFLINE": os.environ.get("HF_HUB_OFFLINE"),
+        "HF_ENDPOINT": os.environ.get("HF_ENDPOINT"),
+        "CUDA_VISIBLE_DEVICES": os.environ.get("CUDA_VISIBLE_DEVICES"),
+        "LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH"),
+        "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS"),
+        "CLAUDE_CONFIG_DIR": os.environ.get("CLAUDE_CONFIG_DIR"),
+        "POD_TLDR_ALLOW_PRIVATE": os.environ.get("POD_TLDR_ALLOW_PRIVATE"),
+        "POD_TLDR_MAX_AUDIO_MB": os.environ.get("POD_TLDR_MAX_AUDIO_MB"),
+        "POD_TLDR_LOCAL_STT_TIMEOUT": os.environ.get("POD_TLDR_LOCAL_STT_TIMEOUT"),
+        "POD_TLDR_LOCAL_MODEL": os.environ.get("POD_TLDR_LOCAL_MODEL"),
+        "POD_TLDR_LOCAL_DEVICE": os.environ.get("POD_TLDR_LOCAL_DEVICE"),
+    }
+    return {k: v for k, v in env.items() if v is not None}
 
 
 def via_transcript_api(vid: str, langs: list[str]):

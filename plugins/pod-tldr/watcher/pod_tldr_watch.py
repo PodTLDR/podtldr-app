@@ -117,68 +117,6 @@ STT_CONNECTORS = {
 }
 SERVER_RE = re.compile(r"^claude_ai_[A-Za-z0-9_-]{1,64}$")
 RUN_PROMPT = "/pod-tldr:run-queue"
-# The headless `claude` gets only the variables named here, the same ones the
-# transcript script passes to its own programs (it runs under this `claude`):
-# where things are, language, proxy and certificates, the speech model cache and
-# this plugin's settings. No key and no sign-in: Claude Code finds its own in
-# CLAUDE_CONFIG_DIR (claude.ai login, settings.json `env`, apiKeyHelper) and in
-# ~/.aws or gcloud, as it does on the timer, whose unit sets only PATH. Every
-# other CLAUDE* variable is left out: ones set by a Claude session that ran
-# `tick` by hand (CLAUDECODE, CLAUDE_CODE_*, ...) can change what the child sees,
-# even rename its MCP tools so the allow rules stop matching.
-CHILD_ENV_NAMES = (
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-    "TERM",
-    "TMPDIR",
-    "TMP",
-    "TEMP",
-    "LANG",
-    "LANGUAGE",
-    "LC_ALL",
-    "LC_CTYPE",
-    "LC_MESSAGES",
-    "XDG_CONFIG_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_DATA_HOME",
-    "XDG_STATE_HOME",
-    "XDG_RUNTIME_DIR",
-    "DBUS_SESSION_BUS_ADDRESS",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "ALL_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "all_proxy",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "REQUESTS_CA_BUNDLE",
-    "CURL_CA_BUNDLE",
-    "SYSTEMROOT",
-    "USERPROFILE",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "HF_HOME",
-    "HF_HUB_CACHE",
-    "HF_HUB_OFFLINE",
-    "HF_ENDPOINT",
-    "CUDA_VISIBLE_DEVICES",
-    "LD_LIBRARY_PATH",
-    "OMP_NUM_THREADS",
-    "CLAUDE_CONFIG_DIR",
-    "POD_TLDR_ALLOW_PRIVATE",
-    "POD_TLDR_MAX_AUDIO_MB",
-    "POD_TLDR_LOCAL_STT_TIMEOUT",
-    "POD_TLDR_LOCAL_MODEL",
-    "POD_TLDR_LOCAL_DEVICE",
-    "NODE_EXTRA_CA_CERTS",
-    "NODE_USE_SYSTEM_CA",
-)
 
 # Exit codes the setup skill reads.
 OK, FAILED, TOKEN_REFUSED, NO_CLAUDE, NO_TIMER, UNSUPPORTED, BAD_TOKEN = (
@@ -482,7 +420,70 @@ def connected_stt(claude: str) -> list:
 
 
 def child_env(claude: str) -> dict:
-    env = {name: os.environ[name] for name in CHILD_ENV_NAMES if name in os.environ}
+    # The headless `claude` gets only the variables named here: every one the
+    # transcript script passes to its own programs (it runs under this `claude`;
+    # a test keeps the two lists in step), plus Node's certificate settings:
+    # where things are, language, proxy and certificates, the speech model cache and
+    # this plugin's settings. No key and no sign-in: Claude Code finds its own in
+    # CLAUDE_CONFIG_DIR (claude.ai login, settings.json `env`, apiKeyHelper) and in
+    # ~/.aws or gcloud, as it does on the timer, whose unit sets only PATH. Every
+    # other CLAUDE* variable is left out: ones set by a Claude session that ran
+    # `tick` by hand (CLAUDECODE, CLAUDE_CODE_*, ...) can change what the child sees,
+    # even rename its MCP tools so the allow rules stop matching.
+    env = {
+        "PATH": os.environ.get("PATH"),
+        "HOME": os.environ.get("HOME"),
+        "USER": os.environ.get("USER"),
+        "LOGNAME": os.environ.get("LOGNAME"),
+        "SHELL": os.environ.get("SHELL"),
+        "TERM": os.environ.get("TERM"),
+        "TMPDIR": os.environ.get("TMPDIR"),
+        "TMP": os.environ.get("TMP"),
+        "TEMP": os.environ.get("TEMP"),
+        "LANG": os.environ.get("LANG"),
+        "LANGUAGE": os.environ.get("LANGUAGE"),
+        "LC_ALL": os.environ.get("LC_ALL"),
+        "LC_CTYPE": os.environ.get("LC_CTYPE"),
+        "LC_MESSAGES": os.environ.get("LC_MESSAGES"),
+        "XDG_CONFIG_HOME": os.environ.get("XDG_CONFIG_HOME"),
+        "XDG_CACHE_HOME": os.environ.get("XDG_CACHE_HOME"),
+        "XDG_DATA_HOME": os.environ.get("XDG_DATA_HOME"),
+        "XDG_STATE_HOME": os.environ.get("XDG_STATE_HOME"),
+        "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR"),
+        "DBUS_SESSION_BUS_ADDRESS": os.environ.get("DBUS_SESSION_BUS_ADDRESS"),
+        "HTTP_PROXY": os.environ.get("HTTP_PROXY"),
+        "HTTPS_PROXY": os.environ.get("HTTPS_PROXY"),
+        "NO_PROXY": os.environ.get("NO_PROXY"),
+        "ALL_PROXY": os.environ.get("ALL_PROXY"),
+        "http_proxy": os.environ.get("http_proxy"),
+        "https_proxy": os.environ.get("https_proxy"),
+        "no_proxy": os.environ.get("no_proxy"),
+        "all_proxy": os.environ.get("all_proxy"),
+        "SSL_CERT_FILE": os.environ.get("SSL_CERT_FILE"),
+        "SSL_CERT_DIR": os.environ.get("SSL_CERT_DIR"),
+        "REQUESTS_CA_BUNDLE": os.environ.get("REQUESTS_CA_BUNDLE"),
+        "CURL_CA_BUNDLE": os.environ.get("CURL_CA_BUNDLE"),
+        "SYSTEMROOT": os.environ.get("SYSTEMROOT"),
+        "USERPROFILE": os.environ.get("USERPROFILE"),
+        "APPDATA": os.environ.get("APPDATA"),
+        "LOCALAPPDATA": os.environ.get("LOCALAPPDATA"),
+        "HF_HOME": os.environ.get("HF_HOME"),
+        "HF_HUB_CACHE": os.environ.get("HF_HUB_CACHE"),
+        "HF_HUB_OFFLINE": os.environ.get("HF_HUB_OFFLINE"),
+        "HF_ENDPOINT": os.environ.get("HF_ENDPOINT"),
+        "CUDA_VISIBLE_DEVICES": os.environ.get("CUDA_VISIBLE_DEVICES"),
+        "LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH"),
+        "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS"),
+        "CLAUDE_CONFIG_DIR": os.environ.get("CLAUDE_CONFIG_DIR"),
+        "POD_TLDR_ALLOW_PRIVATE": os.environ.get("POD_TLDR_ALLOW_PRIVATE"),
+        "POD_TLDR_MAX_AUDIO_MB": os.environ.get("POD_TLDR_MAX_AUDIO_MB"),
+        "POD_TLDR_LOCAL_STT_TIMEOUT": os.environ.get("POD_TLDR_LOCAL_STT_TIMEOUT"),
+        "POD_TLDR_LOCAL_MODEL": os.environ.get("POD_TLDR_LOCAL_MODEL"),
+        "POD_TLDR_LOCAL_DEVICE": os.environ.get("POD_TLDR_LOCAL_DEVICE"),
+        "NODE_EXTRA_CA_CERTS": os.environ.get("NODE_EXTRA_CA_CERTS"),
+        "NODE_USE_SYSTEM_CA": os.environ.get("NODE_USE_SYSTEM_CA"),
+    }
+    env = {k: v for k, v in env.items() if v is not None}
     extra = [os.path.dirname(claude), os.path.dirname(sys.executable)]
     env["PATH"] = os.pathsep.join(
         extra + [os.environ.get("PATH") or "/usr/local/bin:/usr/bin:/bin"]

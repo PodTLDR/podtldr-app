@@ -5,6 +5,7 @@ No test reaches the network or a paid API: http_request, ffmpeg and the clock ar
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -317,35 +318,192 @@ def test_speech_to_text_not_set_up_is_a_clear_failure(net, capsys, monkeypatch):
 SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
 
 
+# Every variable fetch_transcript.child_env() passes on, as spelled out there.
+TRANSCRIPT_CHILD_ENV = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TERM",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_MESSAGES",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "all_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "SYSTEMROOT",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "HF_HOME",
+    "HF_HUB_CACHE",
+    "HF_HUB_OFFLINE",
+    "HF_ENDPOINT",
+    "CUDA_VISIBLE_DEVICES",
+    "LD_LIBRARY_PATH",
+    "OMP_NUM_THREADS",
+    "CLAUDE_CONFIG_DIR",
+    "POD_TLDR_ALLOW_PRIVATE",
+    "POD_TLDR_MAX_AUDIO_MB",
+    "POD_TLDR_LOCAL_STT_TIMEOUT",
+    "POD_TLDR_LOCAL_MODEL",
+    "POD_TLDR_LOCAL_DEVICE",
+)
+
+
+ENVIRON_NAMES = {"environ", "environb", "getenv", "getenvb"}
+
+
+def literal_name(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def environment_uses(tree):
+    """Every use of the environment, as (line, variable name). The name is None
+    unless the use is one of the two allowed forms, os.environ.get("NAME"[, default])
+    and os.environ["NAME"]: anything else (a run-time name, an alias, another
+    method, os.environb, getenv, getattr(os, "environ"), from os import environ)
+    could read a variable chosen at run time or pass the whole environment on."""
+    parent = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parent[child] = node
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in ENVIRON_NAMES:
+            yield node.lineno, allowed_read(node, parent)
+        elif isinstance(node, ast.Name) and node.id in ENVIRON_NAMES:
+            yield node.lineno, None
+        elif isinstance(node, ast.ImportFrom) and any(
+            a.name in ENVIRON_NAMES or a.name == "*" for a in node.names
+        ):
+            yield node.lineno, None
+        elif isinstance(node, ast.Constant) and node.value in ENVIRON_NAMES:
+            yield node.lineno, None
+
+
+def allowed_read(node, parent):
+    """The variable name if node (an .environ attribute) is os.environ.get("NAME")
+    or os.environ["NAME"], else None."""
+    if not (
+        node.attr == "environ"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "os"
+    ):
+        return None
+    up = parent.get(node)
+    if isinstance(up, ast.Subscript) and up.value is node:
+        return literal_name(up.slice) if isinstance(up.ctx, ast.Load) else None
+    if isinstance(up, ast.Attribute) and up.attr == "get":
+        call = parent.get(up)
+        if (
+            isinstance(call, ast.Call)
+            and call.func is up
+            and 1 <= len(call.args) <= 2
+            and not call.keywords
+        ):
+            return literal_name(call.args[0])
+    return None
+
+
+def plugin_sources():
+    plugin = SCRIPTS.parents[2]
+    found = [p for p in plugin.rglob("*.py") if "vendor" not in p.parts]
+    names = {p.name for p in found}
+    assert {
+        "fetch_transcript.py",
+        "fetch_audio_transcript.py",
+        "pod_tldr_watch.py",
+    } <= names
+    return found
+
+
 def test_the_scripts_read_no_api_key():
     """The plugin directory refuses a plugin that reads a credential from the user's
-    environment or files, or hands a started program the whole environment. Every
-    variable is read by a literal name, or through a CHILD_ENV_NAMES allowlist, and
-    none is a key."""
-    plugin = SCRIPTS.parents[2]
-    whole_env = re.compile(
-        r"environ\.(items|copy|keys|values)\(|dict\(os\.environ|\*\*os\.environ"
-        r"|os\.environ\s*\||in os\.environ\s*[:)]"
-    )
-    for path in plugin.rglob("*.py"):
-        if "vendor" in path.parts:
-            continue
+    environment or files, hands a started program the whole environment, or reads
+    a variable whose name is known only at run time. Every variable is read by a
+    literal name, and none is a key."""
+    for path in plugin_sources():
         text = path.read_text()
-        for name in re.findall(r"environ(?:\.get\(|\[)\s*([^,)\]]+)", text):
-            if name == "name":  # only in child_env, checked below
-                assert "for name in CHILD_ENV_NAMES if name in os.environ" in text
-                continue
-            assert re.fullmatch(r'"[A-Z_]+"', name), (path.name, name)
-            assert not SECRET_NAME.search(name), (path.name, name)
-        assert "keys.env" not in text and "getenv" not in text, path.name
-        assert not whole_env.search(text), path.name
-        for block in re.findall(r"CHILD_ENV_NAMES = \((.*?)\n\)", text, re.S):
-            names = re.findall(r'"([A-Za-z_]+)"', block)
-            assert names, path.name
-            assert not [n for n in names if SECRET_NAME.search(n)], path.name
+        uses = list(environment_uses(ast.parse(text)))
+        assert uses, path.name
+        for line, name in uses:
+            assert name is not None, (path.name, line)
+            assert re.fullmatch(r"[A-Za-z_]+", name), (path.name, line)
+            assert not SECRET_NAME.search(name), (path.name, line, name)
+        assert "keys.env" not in text, path.name
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "env = {n: os.environ[n] for n in NAMES}",
+        "env = {n: os.environ.get(n) for n in NAMES}",
+        "v = os.getenv(name)",
+        'v = os.getenv("HOME")',
+        "env = dict(os.environ)",
+        "env = {**os.environ}",
+        "env = os.environ.copy()",
+        "for k, v in os.environ.items():\n    pass",
+        "env = {k: v for k, v in os.environ.items() if k in NAMES}",
+        "env = os.environ\nv = env[name]",
+        "env = os.environ",
+        "from os import environ as E\nv = E[name]",
+        "from os import *",
+        "os.environ.setdefault(name)",
+        "os.environ.pop(name)",
+        "os.environ.__getitem__(name)",
+        'os.environ.__getitem__("HOME")',
+        "os.environb[name]",
+        'os.environb[b"HOME"]',
+        "getattr(os, 'environ')[name]",
+        "subprocess.run(args, env=os.environ)",
+        'os.environ["HOME"] = "/tmp"',
+        'os.environ.get("HOME", default=None)',
+    ],
+)
+def test_the_environment_check_catches_run_time_names(source):
+    assert any(name is None for _, name in environment_uses(ast.parse(source)))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'v = os.environ.get("HOME")',
+        'v = os.environ.get("HOME", "")',
+        'v = os.environ["PATH"]',
+    ],
+)
+def test_the_environment_check_allows_literal_reads(source):
+    uses = list(environment_uses(ast.parse(source)))
+    assert uses and all(name for _, name in uses)
 
 
 def test_started_programs_get_only_the_allowlisted_variables(monkeypatch):
+    for name in TRANSCRIPT_CHILD_ENV:
+        monkeypatch.setenv(name, "v-" + name)
     for name in (
         "GROQ_API_KEY",
         "AWS_SECRET_ACCESS_KEY",
@@ -354,16 +512,19 @@ def test_started_programs_get_only_the_allowlisted_variables(monkeypatch):
         "DATABASE_URL",
         "HF_TOKEN",
         "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
     ):
         monkeypatch.setenv(name, "x")
-    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
-    monkeypatch.setenv("LC_ALL", "C.UTF-8")
-    monkeypatch.setenv("POD_TLDR_LOCAL_MODEL", "small")
     env = ft.child_env()
-    assert set(env) <= set(ft.CHILD_ENV_NAMES)
-    assert env["HTTPS_PROXY"] == "http://proxy.example:3128"
-    assert env["LC_ALL"] == "C.UTF-8" and env["POD_TLDR_LOCAL_MODEL"] == "small"
-    assert env["PATH"]
+    assert env == {name: "v-" + name for name in TRANSCRIPT_CHILD_ENV}
+
+
+def test_unset_variables_are_left_out(monkeypatch):
+    for name in TRANSCRIPT_CHILD_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    assert ft.child_env() == {"PATH": "/usr/bin"}
 
 
 def test_a_redirect_into_the_users_network_is_refused(monkeypatch):
