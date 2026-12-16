@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pod TLDR: know what's in it before you give it an hour</title>
-<meta name="description" content="Long videos, summarized into what matters, inside Claude.">
+<title>Pod TLDR: free YouTube and podcast summaries in Claude</title>
+<meta name="description" content="Pod TLDR is a free, open-source plugin for Claude that summarizes YouTube videos and podcast episodes into a watch, skim or skip verdict, the bottom line, ranked key ideas and linked chapters.">
 <link rel="canonical" href="https://podtldr.app/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Pod TLDR">
-<meta property="og:title" content="Pod TLDR">
-<meta property="og:description" content="Long videos, summarized into what matters, inside Claude.">
+<meta property="og:title" content="Pod TLDR: free YouTube and podcast summaries in Claude">
+<meta property="og:description" content="Pod TLDR is a free, open-source plugin for Claude that summarizes YouTube videos and podcast episodes into a watch, skim or skip verdict, the bottom line, ranked key ideas and linked chapters.">
 <meta property="og:url" content="https://podtldr.app/">
 <meta name="twitter:card" content="summary">
 <meta name="color-scheme" content="light dark">
@@ -34,6 +34,7 @@
     <div class="wrap hero-grid">
       <div class="hero-copy">
         <h1 id="headline">Know what's in it before you give it an hour.</h1>
+        <p class="lede">Pod TLDR is a free, open-source plugin for Claude that summarizes YouTube videos and podcast episodes into a watch, skim or skip verdict, the bottom line, ranked key ideas and linked chapters. It's for anyone who follows more long talks than they have time for.</p>
         <ul class="points">
           <li><strong>Free.</strong> It runs on your own Claude plan.</li>
           <li><strong>Works inside Claude.</strong> No new app to learn.</li>
@@ -42,7 +43,7 @@
           <a class="btn primary" href="#install">Add Pod TLDR to Claude</a>
           <a class="btn" href="#sample">See a sample summary</a>
         </div>
-        <p class="soon"><strong>Podcasts are next.</strong> YouTube works today.</p>
+        <p class="soon"><strong>Now with podcasts.</strong> Paste a feed or an episode.</p>
         <p class="maker">A weekend project I built for myself. <a href="#why">Read why</a></p>
       </div>
 
@@ -143,19 +144,29 @@
       <h2 id="get">What you get</h2>
       <p class="prose">Pod TLDR reads the transcript for you. In a couple of minutes you get:</p>
       <ul class="features">
-        <li><strong>A verdict: watch, skim or skip.</strong> Whether the full video is worth your time.</li>
-        <li><strong>The bottom line:</strong> what the video actually argues, in a sentence or two.</li>
+        <li><strong>A verdict: watch, skim or skip.</strong> Whether the full video or episode is worth your time.</li>
+        <li><strong>The bottom line:</strong> what it actually argues, in a sentence or two.</li>
         <li><strong>Key ideas, ranked:</strong> the points worth remembering, most important first.</li>
-        <li><strong>Linked chapters:</strong> timestamps that open the video at that moment, so you watch only the part you care about.</li>
+        <li><strong>Linked chapters:</strong> timestamps that open the video or the audio at that moment, so you play only the part you care about.</li>
       </ul>
       <p class="prose">Every summary is saved to your own library, so you can come back to it later.</p>
+    </section>
+
+    <section aria-labelledby="diy">
+      <h2 id="diy">Why not paste the transcript into Claude yourself?</h2>
+      <p class="prose">You can. Pod TLDR does the work around it:</p>
+      <ul class="features">
+        <li><strong>It gets the transcript.</strong> YouTube captions, the podcast feed's own transcript, or speech-to-text when an episode has none.</li>
+        <li><strong>Every summary has the same shape.</strong> A verdict, the bottom line, ranked ideas and chapters, so you can compare episodes at a glance.</li>
+        <li><strong>It works through a queue.</strong> Paste a batch of links on your library page, and Claude Code summarizes them while you do something else.</li>
+      </ul>
     </section>
 
     <section aria-labelledby="how">
       <h2 id="how">How it works</h2>
       <ol class="steps">
         <li class="card"><span class="step-n">1</span><h3>Install the plugin</h3><p>Add Pod TLDR to Claude and sign in. The <a href="#install">steps are below</a>.</p></li>
-        <li class="card"><span class="step-n">2</span><h3>Paste a link</h3><p>Drop a YouTube link into Claude Code, or queue a batch on your library page and Claude Code works through it.</p></li>
+        <li class="card"><span class="step-n">2</span><h3>Paste a link</h3><p>Drop a YouTube link or a podcast episode into Claude Code, or queue a batch on your library page and Claude Code works through it.</p></li>
         <li class="card"><span class="step-n">3</span><h3>Read, then decide</h3><p>Go by the verdict: watch it, jump to the one chapter that matters, or skip it with no regrets.</p></li>
       </ol>
     </section>
@@ -179,6 +190,16 @@
           <p>Then run <code>/mcp</code>, choose <code>plugin:pod-tldr:Pod_TLDR</code> and sign in. Run <code>/library-setup</code> to publish your library page.</p>
         </div>
       </div>
+    </section>
+
+    <section aria-labelledby="questions">
+      <h2 id="questions">Questions</h2>
+      <h3>Is Pod TLDR free?</h3>
+      <p class="prose">Yes. Pod TLDR charges nothing. Claude writes each summary, so it counts toward your own Claude plan's usage. A podcast episode whose feed has no transcript needs speech-to-text. That runs free on your own computer, and takes about 9 minutes for an hour of audio on a laptop CPU.</p>
+      <h3>Which links work?</h3>
+      <p class="prose">YouTube videos (including youtu.be links, Shorts and live streams), podcast RSS feeds, episode audio links (.mp3, .m4a and the like) and Apple Podcasts episode links. An Apple Podcasts link works when the show has a public feed. Episodes that exist only inside Apple Podcasts can't be summarized.</p>
+      <h3>What does Pod TLDR keep?</h3>
+      <p class="prose">Your sign-in email, the links you add, the summaries Claude saves and your settings. It doesn't store the videos or audio, can't see your YouTube history, and doesn't use your data to train AI. Your summaries are visible only to you. The <a href="https://mcp.podtldr.app/privacy">privacy policy</a> has the details.</p>
     </section>
 
     <section aria-labelledby="why">

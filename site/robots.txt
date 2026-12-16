@@ -1,0 +1,8 @@
+# podtldr.app: every crawler is welcome, AI search crawlers (OAI-SearchBot,
+# PerplexityBot, Claude-SearchBot and the like) included. Blocking them keeps
+# the page out of AI answers. Cloudflare's bot settings can still block them
+# at the edge or prepend their own rules here: see site/README.md.
+User-agent: *
+Allow: /
+
+Sitemap: https://podtldr.app/sitemap.xml
