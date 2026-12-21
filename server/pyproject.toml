@@ -5,16 +5,16 @@ description = "Remote MCP server for the summary queue and library"
 requires-python = ">=3.14"
 license = "MIT"
 dependencies = [
-    "fastmcp>=4.2.7,<5",
+    "fastmcp>=4.2.10,<5",
     "httpx>=0.28",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
-    "uvicorn>=0.32",
+    "uvicorn>=0.58.0",
 ]
 
 [dependency-groups]
 dev = [
-    "mypy>=2.4.1",
+    "mypy>=2.5.0",
     "pytest>=8",
     "pytest-asyncio>=0.24",
 ]
